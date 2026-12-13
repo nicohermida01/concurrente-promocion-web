@@ -1,0 +1,59 @@
+---
+/** MPI_Bcast from process 0 to 8 processes as a binomial tree: 3 steps, 7 messages. */
+const n = 8;
+const steps = [
+  [[0, 4]],
+  [[0, 2], [4, 6]],
+  [[0, 1], [2, 3], [4, 5], [6, 7]],
+];
+const W = 640;
+const left = 90;
+const colX = (i: number) => left + (i * (W - left - 30)) / (n - 1);
+const rowY = (s: number) => 50 + s * 70;
+const has = (s: number) => {
+  const set = new Set([0]);
+  steps.slice(0, s).forEach((st) => st.forEach(([, d]) => set.add(d)));
+  return set;
+};
+---
+<figure class="bcast diagram" data-reveal>
+  <svg viewBox={`0 0 ${W} ${rowY(3) + 40}`} role="img" aria-label="MPI_Bcast desde P0 a 8 procesos: en 3 pasos y 7 mensajes, el dato llega a todos">
+    <defs>
+      <marker id="bc-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="context-stroke" />
+      </marker>
+    </defs>
+    {Array.from({ length: n }, (_, i) => (
+      <text class="pname" x={colX(i)} y="22">P{i}</text>
+    ))}
+    {[0, 1, 2, 3].map((s) => (
+      <g class="row" style={`--s:${s}`}>
+        <text class="slabel" x="10" y={rowY(s) + 5}>{s === 0 ? 'Inicio' : `Paso ${s}`}</text>
+        {Array.from({ length: n }, (_, i) => (
+          <circle class:list={['dot', { on: has(s).has(i) }]} cx={colX(i)} cy={rowY(s)} r="9" />
+        ))}
+      </g>
+    ))}
+    {steps.map((st, k) =>
+      st.map(([a, b]) => (
+        <path class="msg" style={`--s:${k + 1}`} d={`M${colX(a)},${rowY(k) + 11} L${colX(b)},${rowY(k + 1) - 12}`} marker-end="url(#bc-arrow)" />
+      )),
+    )}
+  </svg>
+  <figcaption>Cada fila es un paso. Los puntos rojos son los procesos que ya tienen el dato. En cada paso, todos los que lo tienen se lo mandan a uno nuevo: con 8 procesos alcanzan log₂ 8 = 3 pasos y 7 mensajes.</figcaption>
+</figure>
+
+<style>
+  .bcast { margin: 2.2em 0 !important; }
+  svg { display: block; width: 100%; height: auto; font-family: var(--face-frame); font-variant-numeric: tabular-nums; }
+  .pname { text-anchor: middle; font-weight: 800; font-size: 14px; font-stretch: 75%; fill: var(--ink); }
+  .slabel { font-weight: 800; font-size: 13px; font-stretch: 72%; text-transform: uppercase; fill: var(--ink-soft); }
+  .dot { fill: var(--paper); stroke: var(--grid-strong); stroke-width: 2; }
+  .dot.on { fill: var(--p2); stroke: var(--p2); }
+  .msg { stroke: var(--p1); stroke-width: 2.4; fill: none; }
+  .row, .msg { transition: opacity 450ms var(--ease-out); transition-delay: calc(var(--s) * 800ms); }
+  :global(html.js) .diagram:not(.in-view) :is(.row, .msg) { opacity: 0.08; }
+  :global(html.js) .diagram:not(.in-view) .row[style='--s:0'] { opacity: 1; }
+  figcaption { font-family: var(--face-frame); font-stretch: 85%; font-size: 0.86rem; color: var(--ink-soft); margin-top: 0.4rem; }
+  @media (prefers-reduced-motion: reduce) { .row, .msg { transition-delay: 0ms; } }
+</style>

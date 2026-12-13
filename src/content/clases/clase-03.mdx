@@ -1,0 +1,468 @@
+---
+numero: 3
+titulo: Semáforos
+teoria: Teoría 3
+resumen: Qué es un semáforo y por qué reemplaza al busy waiting. Exclusión mutua, señalización y barreras. Semáforos binarios divididos y contadores de recursos. Filósofos. Lectores y escritores. Passing the baton. Alocación de recursos con SJN.
+tomado: ["abr-23", "may-23"]
+---
+import Exam from '../../components/Exam.astro';
+import Note from '../../components/Note.astro';
+import Practice from '../../components/Practice.astro';
+
+**La idea de toda esta clase:** al final de la Clase 2 vimos que el busy waiting es complejo, difícil de verificar y gasta CPU. El **semáforo** es la primera herramienta de alto nivel: un proceso que espera **se bloquea** (deja la CPU) en lugar de girar.
+
+De esta teoría tomaron **alocación de recursos con SJN** (abr-23) y **passing the baton** (may-23, a elegir entre heartbeat y passing the baton).
+
+## Qué es un semáforo
+
+**Concepto:** un semáforo es una **variable entera no negativa** que solo se puede tocar con **dos operaciones atómicas**: `P` y `V`. Lo inventó Dijkstra en 1968.
+
+- **`V(s)`** **señala** que ocurrió un evento: incrementa `s`.
+- **`P(s)`** **demora** al proceso hasta que ocurra un evento: espera a que `s > 0` y lo decrementa.
+
+```text
+P(s):  <await (s > 0) s = s - 1;>
+V(s):  <s = s + 1;>
+```
+
+**Analogía:** la ventanilla de un estacionamiento con un cartel de "lugares libres". `P` es entrar: si hay lugar, entrás y el cartel baja uno; si está en 0, esperás en la barrera. `V` es salir: el cartel sube uno y, si había alguien esperando, entra.
+
+**La diferencia clave con la Clase 2:** el `await` de `P` **no es busy waiting**. El proceso queda **bloqueado** en una cola del semáforo y no consume CPU hasta que alguien hace `V`.
+
+### Reglas de la cátedra
+
+- **Siempre se inicializan en la declaración:** `sem s;` está **mal**; tiene que ser `sem mutex = 1;` o `sem tenedor[5] = ([5] 1);`.
+- **No se puede suponer que son fair.** Si la cola de espera fuera FIFO, `P` sería fair, pero **en la materia no se puede suponer esa implementación**. Ojo con esto en el examen: si tu solución necesita un orden, lo tenés que programar vos.
+
+### Tipos de semáforo
+
+| Tipo | Valores | `V` |
+|---|---|---|
+| **General** (o contador) | 0, 1, 2, … | `<s = s + 1>` |
+| **Binario** | solo 0 o 1 | `<await (b < 1) b = b + 1>`: si ya vale 1, el `V` se demora |
+
+## Exclusión mutua con semáforos
+
+Partimos de la solución de grano grueso de la Clase 2 y la transformamos:
+
+1. `bool lock = false` con `<await (not lock) lock = true>`.
+2. Invertimos el sentido: `bool free = true` con `<await (free) free = false>`.
+3. Representamos `free` con un entero: 1 es libre, 0 es ocupado. `<await (free > 0) free = free - 1>`.
+4. **¡Eso es exactamente `P(free)`!** Y `<free = free + 1>` es `V(free)`.
+
+```text
+sem mutex = 1;
+process SC[i=1 to n] {
+  while (true) {
+    P(mutex);
+    sección crítica;
+    V(mutex);
+    sección no crítica;
+  }
+}
+```
+
+Es muchísimo más simple que cualquier solución con busy waiting.
+
+**Pregunta de la teoría: ¿y si inicializo `mutex = 0`?** Nadie puede entrar nunca: todos se bloquean en `P(mutex)` y nadie hace el primer `V`. Es un deadlock desde el arranque.
+
+## Señalización y barreras
+
+**Semáforo de señalización:** se inicializa en **0**. Un proceso **avisa** que pasó algo con `V(s)`, y otro **espera** ese aviso con `P(s)`. No protege nada: sirve para **ordenar** eventos entre procesos.
+
+**Barrera para dos procesos:** cada uno avisa que llegó y espera al otro.
+
+```text
+sem llega1 = 0, llega2 = 0;
+
+process Worker1 {            process Worker2 {
+  ...                         ...
+  V(llega1);  P(llega2);      V(llega2);  P(llega1);
+  ...                         ...
+}                           }
+```
+
+**Pregunta de la teoría: ¿qué pasa si primero hacen `P` y después `V`?** Worker1 espera `llega2` y Worker2 espera `llega1`, pero ninguno llega al `V` que el otro necesita. **Deadlock.** Siempre: primero aviso, después espero.
+
+<Note kind="tip">
+Esta barrera de dos procesos es el ladrillo con el que se arma la **Butterfly Barrier** de la Clase 2, o una barrera con coordinador central.
+</Note>
+
+## Semáforos binarios divididos (SBS)
+
+**Concepto:** un conjunto de semáforos binarios `b1, …, bn` forma un **semáforo binario dividido** (Split Binary Semaphore) si siempre se cumple el invariante:
+
+```text
+SPLIT:  0 ≤ b1 + b2 + ... + bn ≤ 1
+```
+
+Es como si un único semáforo binario se hubiera **partido en varios**: **a lo sumo uno** de ellos vale 1 en cada momento.
+
+**¿Para qué sirve?** Para exclusión mutua **entre clases de procesos**. Cada proceso **empieza con un `P`** sobre uno de los semáforos y **termina con un `V`** sobre otro (no necesariamente el mismo). Todo lo que pasa entre ese `P` y ese `V` ejecuta con exclusión mutua.
+
+**Ejemplo: buffer de un lugar** con varios productores y varios consumidores, que tienen que alternarse:
+
+```text
+typeT buf;  sem vacio = 1, lleno = 0;
+
+process Productor[i = 1 to M] {
+  while (true) {
+    producir datos;
+    P(vacio);  buf = datos;  V(lleno);       # depositar
+  }
+}
+process Consumidor[j = 1 to N] {
+  while (true) {
+    P(lleno);  resultado = buf;  V(vacio);    # retirar
+    consumir resultado;
+  }
+}
+```
+
+`vacio` y `lleno` juntos forman un SBS. El productor entra con `P(vacio)` y sale con `V(lleno)`, que le pasa el turno a un consumidor. El consumidor entra con `P(lleno)` y sale con `V(vacio)`, que le pasa el turno a un productor.
+
+## Contadores de recursos
+
+**Concepto:** cada semáforo **cuenta cuántas unidades libres** hay de un recurso. Es la herramienta para cuando los procesos compiten por **un recurso con varias unidades**.
+
+**Ejemplo: buffer limitado de n lugares**, con un productor y un consumidor:
+
+```text
+typeT buf[n];  int ocupado = 0, libre = 0;
+sem vacio = n, lleno = 0;
+
+process Productor {
+  while (true) {
+    producir datos;
+    P(vacio);  buf[libre] = datos;  libre = (libre+1) mod n;  V(lleno);
+  }
+}
+process Consumidor {
+  while (true) {
+    P(lleno);  resultado = buf[ocupado];  ocupado = (ocupado+1) mod n;  V(vacio);
+    consumir resultado;
+  }
+}
+```
+
+- `vacio` cuenta los **lugares libres**: arranca en n.
+- `lleno` cuenta los **lugares ocupados**: arranca en 0.
+- Depositar y retirar no necesitan protección **porque hay un solo productor y un solo consumidor**: nunca tocan el mismo lugar a la vez.
+
+### ¿Y si hay varios productores y varios consumidores?
+
+Ahí **depositar y retirar pasan a ser secciones críticas**. Si no las protegés, dos productores pueden leer el mismo `libre` y **pisar un dato**, o dos consumidores pueden leer el mismo `ocupado` y **retirar dos veces el mismo dato**.
+
+```text
+sem vacio = n, lleno = 0;
+sem mutexD = 1, mutexR = 1;
+
+process Productor[i = 1..M] {
+  while (true) {
+    producir datos;
+    P(vacio);
+    P(mutexD);  buf[libre] = datos;  libre = (libre+1) mod n;  V(mutexD);
+    V(lleno);
+  }
+}
+process Consumidor[i = 1..N] {
+  while (true) {
+    P(lleno);
+    P(mutexR);  resultado = buf[ocupado];  ocupado = (ocupado+1) mod n;  V(mutexR);
+    V(vacio);
+    consumir resultado;
+  }
+}
+```
+
+**Fijate que son dos mutex distintos.** Un productor y un consumidor sí pueden trabajar a la vez, porque tocan lugares distintos del buffer. Solo hace falta excluir productores entre sí y consumidores entre sí.
+
+**Y fijate el orden:** primero `P(vacio)` y después `P(mutexD)`. Si lo invertís, un productor podría tomar el mutex y quedarse esperando lugar con el mutex tomado, bloqueando a los demás productores.
+
+## Los filósofos: exclusión mutua selectiva
+
+**Exclusión mutua selectiva:** cada proceso compite con **algunos** de los otros, no con todos. Los conjuntos de recursos que necesitan **se superponen**.
+
+**El problema:** 5 filósofos en una mesa redonda, con 5 tenedores, uno entre cada par. Para comer, cada filósofo necesita **los dos tenedores de sus costados**. Cada tenedor es un semáforo: levantarlo es `P` y bajarlo es `V`.
+
+**¿Qué pasa si todos hacen exactamente lo mismo?** Si todos toman primero el tenedor de la izquierda, puede pasar que **los 5 lo tomen a la vez** y queden esperando el de la derecha para siempre. **Deadlock.**
+
+Conectalo con la Clase 1: se cumplen las 4 condiciones, y la que se forma es la **espera cíclica** (cada filósofo espera al de al lado, en círculo).
+
+**Solución de la teoría: romper la simetría.** Los filósofos 0 a 3 toman primero el tenedor de menor número y después el de mayor. El filósofo 4 hace lo mismo, pero eso para él significa tomar **primero el tenedor 0 y después el 4**, al revés que los demás.
+
+```text
+sem tenedor[5] = ([5] 1);
+
+process Filosofo[i = 0..3] {
+  while (true) {
+    P(tenedor[i]);  P(tenedor[i+1]);
+    comer;
+    V(tenedor[i]);  V(tenedor[i+1]);
+  }
+}
+process Filosofo[4] {
+  while (true) {
+    P(tenedor[0]);  P(tenedor[4]);      # al revés que los demás
+    comer;
+    V(tenedor[0]);  V(tenedor[4]);
+  }
+}
+```
+
+<Note kind="key">
+Es la solución de **orden global de recursos** de la Clase 1: todos piden los tenedores **de menor a mayor número**. Así no se puede formar el círculo, y se rompe la **espera cíclica**.
+</Note>
+
+## Lectores y escritores
+
+**El problema:** una base de datos compartida por dos clases de procesos.
+
+- Los **escritores** necesitan acceso **exclusivo**: nadie más puede estar adentro.
+- Los **lectores** pueden leer **todos juntos**, siempre que no haya un escritor.
+
+También es exclusión mutua selectiva, pero entre **clases** de procesos.
+
+### Como problema de exclusión mutua
+
+Si protegemos la base con un `sem rw = 1` y todos hacen `P(rw)`, funciona, pero **los lectores no pueden leer a la vez**. Perdimos concurrencia.
+
+**La idea:** los lectores, **como grupo**, bloquean a los escritores. **Solo el primer lector** que entra toma el lock, y **solo el último** que sale lo libera. Para saber quién es el primero y quién el último, contamos los lectores activos en `nr`, y protegemos `nr` con otro semáforo.
+
+```text
+int nr = 0;          # lectores activos
+sem rw = 1;          # acceso a la BD
+sem mutexR = 1;      # acceso a nr
+
+process Lector[i = 1 to M] {
+  while (true) {
+    P(mutexR);
+      nr = nr + 1;
+      if (nr == 1) P(rw);      # el primer lector bloquea a los escritores
+    V(mutexR);
+    lee la BD;
+    P(mutexR);
+      nr = nr - 1;
+      if (nr == 0) V(rw);      # el último lector los libera
+    V(mutexR);
+  }
+}
+process Escritor[j = 1 to N] {
+  while (true) {
+    P(rw);  escribe la BD;  V(rw);
+  }
+}
+```
+
+**El problema: le da preferencia a los lectores, así que no es fair.** Mientras siga entrando algún lector antes de que salga el último, `nr` nunca llega a 0 y **los escritores pueden esperar para siempre**: inanición.
+
+### Como problema de sincronización por condición
+
+**Otro enfoque:** en lugar de pensar "quién bloquea a quién", contamos cuántos procesos de cada clase hay adentro y decimos **qué estados son válidos**.
+
+- `nr`: lectores leyendo. `nw`: escritores escribiendo.
+- **Estado malo:** `nw > 1`, o `nr > 0 y nw > 0` al mismo tiempo.
+- **Condición de un lector para entrar:** que no haya escritores, `nw == 0`.
+- **Condición de un escritor para entrar:** que no haya nadie, `nr == 0 and nw == 0`.
+
+```text
+int nr = 0, nw = 0;
+process Lector[i = 1 to M] {
+  while (true) {
+    <await (nw == 0) nr = nr + 1;>
+    lee la BD;
+    <nr = nr - 1;>
+  }
+}
+process Escritor[j = 1 to N] {
+  while (true) {
+    <await (nr == 0 and nw == 0) nw = nw + 1;>
+    escribe la BD;
+    <nw = nw - 1;>
+  }
+}
+```
+
+Es correcta y clarísima, pero son `await` de grano grueso. **¿Cómo los implementamos con semáforos?** Un semáforo solo sabe esperar a que **su** valor sea mayor que 0, y acá cada clase tiene una **condición distinta** y se superponen. Ningún semáforo solo puede distinguir entre `nw == 0` y `nr == 0 and nw == 0`. Para eso está la siguiente técnica.
+
+## Passing the baton
+
+<Exam when={["may-23"]} label="Implementar heartbeat o passing the baton" />
+
+**Concepto:** es una **técnica general para implementar cualquier `await` con semáforos**, controlando **exactamente a quién se despierta**.
+
+**Analogía:** una carrera de postas. Solo corre el que **tiene el testimonio** (baton). Cuando termina su tramo, **se lo entrega en la mano** al siguiente que corresponde. Si no hay nadie esperando, lo deja apoyado y lo agarra el próximo que llegue.
+
+En código: el que está dentro de una sección atómica **tiene el baton**, que es el permiso para ejecutar. Al salir, en lugar de "abrir la puerta para todos", **elige a un proceso que esté esperando y cuya condición ya sea verdadera**, y le pasa el control directamente. Si no hay nadie así, libera el baton.
+
+### Los ingredientes
+
+- **`e`**: semáforo binario, arranca en **1**. Controla la entrada a cualquier sección atómica.
+- **Por cada condición distinta `Bj`**:
+  - un semáforo **`bj`**, arranca en **0**, donde se bloquean los que esperan que `Bj` sea verdadera;
+  - un contador **`dj`**, arranca en **0**, con cuántos procesos están bloqueados en `bj`.
+- `e` y todos los `bj` forman un **SBS**: a lo sumo uno vale 1. Cada camino de ejecución **empieza con un `P`** y **termina con un único `V`**.
+
+### La receta
+
+```text
+<S>                    →   P(e);  S;  SIGNAL;
+
+<await (B) S>          →   P(e);
+                           if (not B) { d = d + 1;  V(e);  P(b); }
+                           S;
+                           SIGNAL;
+
+SIGNAL:   if (B1 and d1 > 0) { d1 = d1 - 1;  V(b1); }
+          □ ...
+          □ (Bn and dn > 0) { dn = dn - 1;  V(bn); }
+          else V(e);
+```
+
+**Lo más importante del `DELAY`** (`d = d + 1; V(e); P(b);`): antes de bloquearme **suelto `e`**, porque si me bloqueara con `e` tomado, nadie más podría entrar y sería deadlock. Me anoto en `d` para que el que salga sepa que estoy esperando.
+
+**Lo más importante del `SIGNAL`:** se hace **exactamente un `V`**. O le paso el baton a un proceso que espera y cuya condición ya se cumple (`V(bj)`), o lo libero (`V(e)`). Por eso nunca hay dos procesos adentro.
+
+**Y el detalle fino:** el proceso que despierto **no hace `P(e)`**. Ya entró con el baton que le pasé, así que sigue directamente con su `S` como si tuviera `e` tomado.
+
+### Lectores y escritores con passing the baton
+
+Aplicamos la receta a las dos condiciones: `r` y `dr` para lectores (`nw == 0`), `w` y `dw` para escritores (`nr == 0 and nw == 0`).
+
+```text
+int nr = 0, nw = 0, dr = 0, dw = 0;
+sem e = 1, r = 0, w = 0;
+
+process Lector[i = 1 to M] {
+  while (true) {
+    P(e);
+    if (nw > 0) { dr = dr + 1;  V(e);  P(r); }
+    nr = nr + 1;
+    if (dr > 0) { dr = dr - 1;  V(r); }     # despierto en cadena a otro lector
+    else V(e);
+    lee la BD;
+    P(e);
+    nr = nr - 1;
+    if (nr == 0 and dw > 0) { dw = dw - 1;  V(w); }
+    else V(e);
+  }
+}
+process Escritor[j = 1 to N] {
+  while (true) {
+    P(e);
+    if (nr > 0 or nw > 0) { dw = dw + 1;  V(e);  P(w); }
+    nw = nw + 1;
+    V(e);
+    escribe la BD;
+    P(e);
+    nw = nw - 1;
+    if (dr > 0) { dr = dr - 1;  V(r); }
+    elseif (dw > 0) { dw = dw - 1;  V(w); }
+    else V(e);
+  }
+}
+```
+
+**Cómo se simplificaron los SIGNAL** (te lo pueden pedir justificado):
+
+- **Después de que entra un lector:** sabemos que `nw == 0`, así que si hay lectores esperando, despierto a uno. Ese lector, al entrar, despierta al siguiente, y así en **cadena**: entran todos los lectores que esperaban. No puede despertar a un escritor, porque `nr > 0`.
+- **Después de que entra un escritor:** `nw == 1`, así que nadie puede entrar. Directamente `V(e)`.
+- **Cuando sale un lector:** solo puede pasar el baton a un escritor, y solo si era el último lector (`nr == 0`).
+- **Cuando sale un escritor:** no hay nadie adentro, así que puede despertar a cualquiera.
+
+**Esta versión también da preferencia a los lectores:** cuando sale un escritor, mira primero si hay lectores esperando. La ventaja es que ahora **cambiarlo es fácil**, porque la política está escrita en los SIGNAL y en las condiciones de demora. Eso queda como ejercicio al final.
+
+## Alocación de recursos y scheduling
+
+<Exam when={["abr-23"]} label="Definir el problema, resolver con SJN y decir si es fair" />
+
+**El problema general:** varios procesos **compiten por las unidades de un recurso compartido**. El problema es **decidir cuándo** se le da el recurso a cada proceso.
+
+**Recurso:** cualquier cosa por la que un proceso pueda quedar demorado esperando: un dato, un dispositivo, una sección crítica, etc.
+
+```text
+request(parámetros):  <await (el pedido se puede satisfacer) tomar unidades;>
+release(parámetros):  <devolver unidades;>
+```
+
+Se implementa con **passing the baton**:
+
+```text
+request(parámetros):  P(e);
+                      if (el pedido no se puede satisfacer) DELAY;
+                      tomar las unidades;
+                      SIGNAL;
+
+release(parámetros):  P(e);
+                      devolver las unidades;
+                      SIGNAL;
+```
+
+### Shortest-Job-Next (SJN)
+
+**La política:** hay un recurso de **una sola unidad**. Cada proceso pide el recurso con `request(tiempo, id)`, donde `tiempo` es cuánto lo va a usar.
+
+- Si el recurso está **libre**, se lo da enseguida.
+- Si está **ocupado**, el proceso se demora.
+- Cuando se libera, se le da al proceso demorado con **menor `tiempo`**. Si hay empate, al que **esperó más**.
+
+**Analogía:** la fila del súper donde dejás pasar adelante al que lleva una sola cosa.
+
+**¿Minimiza el tiempo promedio de espera? Sí.** Si atendés primero los trabajos cortos, cada trabajo corto le agrega poca espera a todos los que vienen atrás. El tiempo promedio de espera (y por lo tanto el de terminación) es el mínimo posible.
+
+**¿Es fair? No.** Un proceso que pide el recurso por mucho tiempo puede **esperar para siempre** si siguen llegando procesos con pedidos más cortos: **inanición**.
+
+**Alternativa fair (lo piden en el examen):**
+
+- **Aging (envejecimiento):** la prioridad de un proceso **mejora cuanto más espera**. Por ejemplo, ordenar por `tiempo − tiempo_esperando`. En algún momento el proceso largo pasa a ser el de mayor prioridad y entra seguro.
+- **Atender por orden de llegada (FIFO):** en lugar de ordenar por `tiempo`, ordenar por **momento de llegada**. Es fair, pero pierde la optimización del tiempo promedio.
+
+### La implementación
+
+Como **cada proceso tiene una condición de demora distinta** (depende de su lugar en la cola), cada uno se demora en **su propio semáforo** `b[id]`.
+
+```text
+bool libre = true;
+Pares = set of (int, int) = ∅;       # pedidos demorados: (tiempo, id), ordenados por tiempo
+sem e = 1, b[n] = ([n] 0);
+
+request(tiempo, id):
+  P(e);
+  if (not libre) {
+    insertar (tiempo, id) en Pares;    # DELAY: me anoto,
+    V(e);                              # suelto el baton
+    P(b[id]);                          # y espero en MI semáforo
+  }
+  libre = false;
+  V(e);
+
+release():
+  P(e);
+  libre = true;
+  if (Pares ≠ ∅) {
+    remover el primer par (tiempo, id) de Pares;
+    V(b[id]);                          # le paso el baton al de menor tiempo
+  }
+  else V(e);
+```
+
+**Semáforo privado:** un semáforo es privado si **exactamente un proceso** hace `P` sobre él. Los `b[id]` son privados. Sirven para **despertar a un proceso puntual**, que es justo lo que necesita una política de scheduling.
+
+**Preguntas de la teoría:**
+
+- **¿Qué cambiarías para respetar el orden de llegada?** Que `Pares` sea una **cola FIFO** en lugar de un conjunto ordenado por `tiempo`. Se inserta al final y se saca del principio.
+- **¿Y para un recurso de varias unidades?** `libre` pasa a ser un **contador de unidades disponibles**, y cada pedido indica cuántas unidades necesita. En `release` se devuelven las unidades y se despierta a los pedidos que **ahora se pueden satisfacer**, quizás más de uno. Como el `SIGNAL` solo hace un `V`, el proceso despertado tiene que seguir la cadena despertando al siguiente si todavía alcanza.
+
+## Resumen en una línea cada uno
+
+- **Semáforo:** entero con `P` (espero y decremento) y `V` (incremento). El que espera se bloquea, no gira.
+- **Mutex:** `sem = 1`, con `P` antes y `V` después de la sección crítica.
+- **Señalización:** `sem = 0`. Uno avisa con `V`, otro espera con `P`.
+- **SBS:** varios binarios que suman a lo sumo 1. Se entra con `P` en uno y se sale con `V` en otro.
+- **Contador de recursos:** el semáforo cuenta unidades libres.
+- **Filósofos:** se evita el deadlock rompiendo la simetría, que rompe la espera cíclica.
+- **Lectores y escritores:** el primer lector bloquea y el último libera. Da preferencia a los lectores.
+- **Passing the baton:** el que sale le pasa el control a quien corresponde. Implementa cualquier `await`.
+- **SJN:** minimiza la espera promedio pero no es fair. Se arregla con aging.
+
+<Practice question="En la solución de lectores y escritores con passing the baton, ¿qué cambiarías para darle preferencia a los escritores? Pensá en dos lugares: la condición de demora del lector y el SIGNAL del escritor que sale." />

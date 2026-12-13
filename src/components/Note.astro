@@ -1,0 +1,45 @@
+---
+/** Callout. key = the sentence to take to the exam; warn = a trap; tip = a shortcut. */
+interface Props {
+  kind?: 'key' | 'warn' | 'tip';
+}
+const { kind = 'key' } = Astro.props;
+const titles = { key: 'Para el examen', warn: 'Ojo', tip: 'Truco' };
+---
+<div class={`note note--${kind}`} role="note">
+  <p class="note-title">{titles[kind]}</p>
+  <div class="note-body"><slot /></div>
+</div>
+
+<style>
+  .note {
+    --c: var(--p1);
+    --wash: var(--p1-wash);
+    background: color-mix(in srgb, var(--wash) 70%, var(--paper));
+    border-top: 2px solid var(--c);
+    padding: 0.85rem 1.1rem 1rem;
+    margin-block: 1.6em !important;
+    position: relative;
+  }
+  .note--warn { --c: var(--p2); --wash: var(--p2-wash); }
+  .note--tip { --c: var(--p3); --wash: var(--p3-wash); }
+  .note-title {
+    position: absolute;
+    top: -2px;
+    left: 0;
+    transform: translateY(-100%);
+    margin: 0;
+    background: var(--c);
+    color: var(--paper);
+    font-family: var(--face-frame);
+    font-stretch: 70%;
+    font-weight: 800;
+    font-size: 0.72rem;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    padding: 0.12rem 0.5rem 0.08rem;
+  }
+  .note-body :global(> :first-child) { margin-top: 0; }
+  .note-body :global(> :last-child) { margin-bottom: 0; }
+  .note-body :global(> * + *) { margin-top: 0.7em; }
+</style>

@@ -1,0 +1,103 @@
+---
+/** One history of two X = X + 1 running interleaved: the lost update, row by row. */
+const rows = [
+  { p1: 'Load X → reg = 0', p2: '', x: '0' },
+  { p1: '', p2: 'Load X → reg = 0', x: '0' },
+  { p1: 'Inc → reg = 1', p2: '', x: '0' },
+  { p1: '', p2: 'Inc → reg = 1', x: '0' },
+  { p1: 'Store X', p2: '', x: '1', change: true },
+  { p1: '', p2: 'Store X', x: '1', change: true },
+];
+---
+<figure class="history diagram" data-reveal>
+  <table>
+    <caption>Una historia de <code>X = X + 1</code> en dos procesos, con X = 0 al inicio</caption>
+    <thead>
+      <tr><th scope="col">Paso</th><th scope="col" class="c1">P1</th><th scope="col" class="c2">P2</th><th scope="col">X en memoria</th></tr>
+    </thead>
+    <tbody>
+      {rows.map((r, i) => (
+        <tr style={`--i:${i}`}>
+          <td class="step">{i + 1}</td>
+          <td class="c1">{r.p1}</td>
+          <td class="c2">{r.p2}</td>
+          <td class={`x${r.change ? ' x--change' : ''}`}>{r.x}</td>
+        </tr>
+      ))}
+    </tbody>
+  </table>
+  <figcaption>
+    <strong>Dos incrementos y X vale 1:</strong> se perdió una actualización, porque los dos cargaron el mismo valor viejo.
+  </figcaption>
+</figure>
+
+<style>
+  .history {
+    margin: 2em 0 !important;
+  }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-family: var(--face-frame);
+    font-stretch: 86%;
+    font-variant-numeric: tabular-nums;
+    border-top: 2px solid var(--ink);
+  }
+  caption {
+    caption-side: top;
+    text-align: left;
+    font-size: 0.82rem;
+    color: var(--ink-soft);
+    padding-bottom: 0.45rem;
+  }
+  th {
+    text-align: left;
+    font-stretch: 72%;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    font-size: 0.76rem;
+    padding: 0.45rem 0.6rem;
+    border-bottom: 1px solid var(--ink);
+  }
+  th.c1 { color: var(--p1); }
+  th.c2 { color: var(--p2); }
+  td {
+    padding: 0.5rem 0.6rem;
+    border-bottom: 1px solid var(--grid);
+    font-size: 0.93rem;
+  }
+  td.step {
+    color: var(--ink-soft);
+    width: 3.5rem;
+  }
+  td.c1 { color: var(--p1); font-weight: 650; }
+  td.c2 { color: var(--p2); font-weight: 650; }
+  td.x {
+    font-weight: 800;
+    width: 7.5rem;
+  }
+  figcaption {
+    margin-top: 0.75rem;
+    font-size: 0.95rem;
+  }
+  :global(html.js) .diagram:not(.in-view) tbody tr {
+    opacity: 0;
+    transform: translateX(-0.6rem);
+  }
+  tbody tr {
+    transition: opacity 420ms var(--ease-out), transform 420ms var(--ease-out);
+    transition-delay: calc(var(--i) * 230ms);
+  }
+  .in-view td.x--change {
+    animation: flash 900ms var(--ease-out) both;
+    animation-delay: calc(var(--i) * 230ms + 260ms);
+  }
+  @keyframes flash {
+    0% { background: var(--p2-wash); box-shadow: inset 3px 0 0 var(--p2); }
+    100% { background: transparent; box-shadow: inset 0 0 0 transparent; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    tbody tr { transition: opacity 200ms linear; transition-delay: 0ms; transform: none !important; }
+    .in-view td.x--change { animation: none; }
+  }
+</style>

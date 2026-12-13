@@ -1,0 +1,397 @@
+---
+numero: 6
+titulo: Pasaje de mensajes sincrónico y CSP
+teoria: Teoría 6
+resumen: PMS y en qué se diferencia de PMA. Por qué baja la concurrencia y sube el riesgo de deadlock. CSP, con ! y ?. Comunicación guardada en if y do, con el ejercicio de los valores de A y B resuelto. Buffer, asignación de recursos, intercambio simétrico, criba de Eratóstenes y ordenación con odd-even exchange.
+tomado: ["ago-22", "oct-22", "abr-23", "jun-23", "sep-23"]
+---
+import Exam from '../../components/Exam.astro';
+import Note from '../../components/Note.astro';
+import Practice from '../../components/Practice.astro';
+
+**La idea de toda esta clase:** en PMA el emisor dejaba el mensaje y se iba. En **PMS** el emisor **espera a que el receptor lo tome**: el mensaje pasa solo cuando los dos están en el mismo punto. Es una **cita**.
+
+De esta clase sale una de las preguntas más tomadas: **comunicación guardada**, en `if` y `do` (ago-22, oct-22, abr-23, jun-23, sep-23). En abr-23 vino con un ejercicio de casos que está resuelto acá. También tomaron **ordenar un arreglo con 2 procesos** contando mensajes en el mejor y el peor caso (ago-22).
+
+## PMS: en qué se diferencia de PMA
+
+- Los canales son **link**: punto a punto, **1 emisor y 1 receptor**.
+- **El send es bloqueante.** Por ahora lo llamamos `sync_send`: el emisor **queda esperando hasta que el receptor reciba** el mensaje.
+- La cola del canal se reduce a **1 mensaje**, así que usa menos memoria.
+- **Baja la concurrencia**, porque los emisores se bloquean.
+- **Sube el riesgo de deadlock**: `send` y `sync_send` se parecen, pero la semántica es distinta.
+
+**Analogía:** PMA es dejar un mensaje en el contestador; PMS es **una llamada telefónica**. No podés hablar hasta que el otro atienda, y mientras tanto no hacés otra cosa.
+
+### Productor y consumidor
+
+```text
+chan valores(int);
+
+process Productor {
+  int datos[n];
+  for [i = 0 to n-1] { cálculos;  sync_send valores(datos[i]); }
+}
+process Consumidor {
+  int resultados[n];
+  for [i = 0 to n-1] { receive valores(resultados[i]);  cálculos; }
+}
+```
+
+**Supongamos** que en las primeras n/2 iteraciones el productor es **mucho más rápido** que el consumidor, y en las otras n/2 es **mucho más lento**.
+
+- **Con PMS:** cada par send/receive tarda **lo que tarde el más lento**. Si la relación es 10 a 1, los tiempos totales se **multiplican por 10**.
+- **Con PMA:** al principio el productor va rápido y **sus mensajes se encolan**. Después el consumidor es el rápido y **"descuenta" tiempo** consumiendo la cola.
+
+**Conclusión: PMA tiene más concurrencia.** Para lograr lo mismo en PMS hay que **poner un proceso buffer en el medio**.
+
+### Clientes y servidores
+
+La concurrencia también baja en interacciones cliente/servidor:
+
+- Un cliente que **libera un recurso** no tendría por qué esperar a que el servidor reciba el mensaje, pero con PMS tiene que esperar.
+- Un cliente que **escribe en un display o en un archivo** manejado por un servidor normalmente quiere seguir enseguida después del pedido.
+
+### Deadlock en PMS
+
+**El programador tiene que asegurarse de que cada send tenga su receive**, en el orden correcto. Ejemplo: dos procesos que intercambian valores.
+
+```text
+# CON deadlock                       # SIN deadlock
+process P1 {                          process P1 {
+  sync_send in2(valorA);                sync_send in2(valorA);
+  receive in1(valorB);                  receive in1(valorB);
+}                                     }
+process P2 {                          process P2 {
+  sync_send in1(valorB);                receive in2(valorA);
+  receive in2(valorA);                  sync_send in1(valorB);
+}                                     }
+```
+
+- **Izquierda:** los dos hacen `sync_send` primero y quedan esperando que el otro reciba. Pero el otro también está enviando. **Deadlock.**
+- **Derecha:** P2 invierte el orden, así que uno envía y el otro recibe. Funciona, pero la solución **ya no es simétrica**.
+
+Con PMA, la versión de la izquierda **funciona**, porque el `send` no bloquea.
+
+## CSP
+
+**CSP** (Communicating Sequential Processes, Hoare 1978) fue uno de los desarrollos fundamentales de la programación concurrente. Lenguajes como **Occam, ADA y SR** se basan en él. Introdujo dos ideas:
+
+1. **Pasaje de mensajes sincrónico.**
+2. **Comunicación guardada:** esperar mensajes **de forma selectiva**.
+
+**Los canales** son links directos entre dos procesos, half-duplex y con nombre. **Se comunican solo con dos sentencias:**
+
+- **Salida, `!`** (shriek o bang): `B ! e;` envía el valor de `e` al proceso B.
+- **Entrada, `?`** (query): `A ? x;` recibe de A y lo guarda en `x`.
+
+```text
+process A { ...  B ! e;  ... }          process B { ...  A ? x;  ... }
+```
+
+**Para que haya comunicación, las dos sentencias tienen que coincidir (match)**, y entonces se ejecutan **simultáneamente**. El efecto es una **asignación distribuida**: `x = e`, pero entre procesos distintos.
+
+**Forma general:**
+
+```text
+Destino ! port(e1, ..., en);
+Fuente  ? port(x1, ..., xn);
+```
+
+- `Destino` y `Fuente` nombran un proceso, o un elemento de un arreglo de procesos. **`Fuente[*]`** significa "cualquier elemento del arreglo".
+- **`port`** es una etiqueta para distinguir tipos de mensaje. Se omite si hay uno solo.
+
+### Ejemplos básicos
+
+**Filtro que copia caracteres** de Oeste a Este:
+
+```text
+process Oeste  { char c;  do true → Generar(c);  Copiar ! (c);  od }
+process Copiar { char c;  do true → Oeste ? (c);  Este ! (c);  od }
+process Este   { char c;  do true → Copiar ? (c);  Usar(c);     od }
+```
+
+**Servidor de MCD** con el algoritmo de Euclides:
+
+```text
+process MCD {
+  int id, x, y;
+  do true →
+    Cliente[*] ? args(id, x, y);            # recibe de CUALQUIER cliente
+    do x > y → x = x - y;
+    □ x < y → y = y - x;
+    od
+    Cliente[id] ! resultado(x);             # contesta al que preguntó
+  od
+}
+```
+
+El cliente hace `MCD ! args(i, v1, v2);  MCD ? resultado(r);`.
+
+## Comunicación guardada
+
+<Exam when={["ago-22", "oct-22", "abr-23", "jun-23", "sep-23"]} label="Definir, explicar if y do, ejercicio de casos" />
+
+**El problema:** `?` y `!` son **bloqueantes**. Si un proceso quiere comunicarse con varios otros y **no sabe en qué orden** lo van a buscar, se puede trabar esperando al que no viene mientras otro lo espera a él.
+
+**Ejemplo:** un `Copiar` con buffer. Si tiene algún carácter guardado pero no está lleno, **puede recibir otro de Oeste o mandarle uno a Este**, y no sabe cuál de los dos va a estar listo primero. Con un `?` y un `!` fijos en algún orden, se bloquearía en el equivocado.
+
+**La solución:** **guardar** la comunicación. Se usan los comandos guardados de Dijkstra que vimos en la Clase 1, pero ahora **la guarda puede incluir una comunicación**:
+
+```text
+B; C → S;
+```
+
+- **B** es una condición booleana. Si se omite, se asume `true`.
+- **C** es una sentencia de comunicación, `?` o `!`.
+- **B y C juntas forman la guarda.**
+
+**Cada guarda puede estar en uno de tres estados:**
+
+| Estado | Cuándo |
+|---|---|
+| **Éxito** | B es true **y** C se puede ejecutar ya, sin demora (el otro proceso está listo) |
+| **Falla** | B es **false** |
+| **Bloqueo** | B es true, pero C **no se puede ejecutar todavía** |
+
+**Utilidad (lo que piden con "¿cuál es su utilidad?"):** permite que un proceso **espere varias comunicaciones posibles a la vez** y atienda **la que llegue primero**, sin comprometerse de antemano con un orden. Es **no determinismo controlado**.
+
+### Ejecución de `if` y `do` con comunicación guardada
+
+```text
+if B1; comunicación1 → S1;
+□  B2; comunicación2 → S2;
+fi
+```
+
+**Ejecución del `if`:**
+
+1. **Se evalúan todas las guardas.**
+   - Si **todas fallan**, el `if` **termina sin efecto**.
+   - Si **al menos una tiene éxito**, se **elige una de ellas de forma no determinística**.
+   - Si no hay ninguna con éxito pero **alguna está bloqueada**, el proceso **espera** hasta que alguna tenga éxito.
+2. **Se ejecuta la comunicación** de la guarda elegida.
+3. **Se ejecuta la sentencia `S`** de esa guarda.
+
+**Ejecución del `do`:** igual, pero **se repite**. Termina **cuando todas las guardas fallan**. Mientras quede alguna bloqueada, el `do` sigue esperando.
+
+<Note kind="key">
+**La frase para el examen:** una guarda tiene éxito si su condición es verdadera y su comunicación puede ejecutarse sin demora; falla si la condición es falsa; y se bloquea si la condición es verdadera pero la comunicación todavía no puede hacerse. El `if` elige no determinísticamente entre las exitosas, espera si solo hay bloqueadas, y termina sin efecto si todas fallan. El `do` repite hasta que todas fallen.
+</Note>
+
+### El ejercicio de abr-23, resuelto
+
+```text
+Aux = 1;
+...
+if (A == 0); P2 ? (Aux) → Aux = Aux + 2;
+□  (A == 1); P3 ? (Aux) → Aux = Aux + 5;
+□  (B == 0); P3 ? (Aux) → Aux = Aux + 7;
+fi
+```
+
+**Cómo razonarlo:** para cada caso, marcá cada guarda como **falla** (condición falsa), **éxito** (condición verdadera y el proceso de la comunicación envía) o **bloqueo** (condición verdadera pero ese proceso no envía). Después aplicá la regla del `if`.
+
+| Caso | A | B | Quién envía | Guarda 1 (A==0, P2) | Guarda 2 (A==1, P3) | Guarda 3 (B==0, P3) | Resultado |
+|---|---|---|---|---|---|---|---|
+| i | 1 | 2 | P2 envía 6 | Falla | **Bloqueo** (P3 no envía) | Falla | **Queda bloqueado para siempre.** Aux sigue en 1, y P2 también queda bloqueado en su envío |
+| ii | 0 | 2 | P2 envía 8 | **Éxito** | Falla | Falla | Recibe 8 y suma 2: **Aux = 10** |
+| iii | 2 | 0 | P3 envía 6 | Falla | Falla | **Éxito** | Recibe 6 y suma 7: **Aux = 13** |
+| iv | 2 | 1 | P3 envía 9 | Falla | Falla | Falla | **Todas fallan:** el `if` termina sin efecto, **Aux = 1**. P3 queda bloqueado en su envío |
+| v | 1 | 0 | P3 envía 14 | Falla | **Éxito** | **Éxito** | No determinístico: **Aux = 19** (14 + 5) o **Aux = 21** (14 + 7) |
+| vi | 0 | 0 | P3 envía 9 y P2 envía 5 | **Éxito** | Falla | **Éxito** | No determinístico: **Aux = 7** (5 + 2) o **Aux = 16** (9 + 7). El que no fue elegido queda bloqueado en su envío |
+
+<Note kind="warn">
+**Dos trampas del ejercicio.** En el caso i, una guarda bloqueada **no deja terminar el `if`**: espera, y como P3 nunca envía, espera para siempre. En el caso iv, en cambio, todas fallan y el `if` termina enseguida. Y fijate que lo recibido **reemplaza** a Aux: el 1 inicial se pierde, por eso en ii da 8 + 2 y no 1 + 8 + 2.
+</Note>
+
+### Copiar, reescrito con guardas
+
+```text
+process Copiar {                       # equivalente al de antes
+  char c;
+  do Oeste ? (c) → Este ! (c);  od
+}
+
+process Copiar2 {                      # buffer de 2
+  char c1, c2;
+  Oeste ? (c1);
+  do Oeste ? (c2) → Este ! (c1);  c1 = c2;
+  □  Este ! (c1) → Oeste ? (c1);
+  od
+}
+```
+
+**Buffer limitado de 80:**
+
+```text
+process Copiar {
+  char buffer[80];  int front = 0, rear = 0, cantidad = 0;
+  do cantidad < 80; Oeste ? (buffer[rear]) → cantidad = cantidad + 1;
+                                             rear = (rear + 1) mod 80;
+  □  cantidad > 0;  Este ! (buffer[front]) → cantidad = cantidad - 1;
+                                             front = (front + 1) mod 80;
+  od
+}
+```
+
+- Si el buffer **no está lleno**, puede recibir.
+- Si **no está vacío**, puede enviar.
+- Si las dos cosas son posibles, **atiende la que esté lista primero**.
+
+**Con PMA** el buffering es implícito, porque los canales son colas. **Con PMS** hay que **programar un proceso buffer** como este.
+
+### Asignación de recursos
+
+```text
+process Alocador {
+  int disponible = MaxUnidades;  set unidades = valores iniciales;  int indice, idUnidad;
+  do disponible > 0; cliente[*] ? acquire(indice) →
+        disponible = disponible - 1;
+        remove(unidades, idUnidad);
+        cliente[indice] ! reply(idUnidad);
+  □  cliente[*] ? release(indice, idUnidad) →
+        disponible = disponible + 1;
+        insert(unidades, idUnidad);
+  od
+}
+```
+
+Comparalo con la Clase 5. Acá la guarda `disponible > 0` hace que **ni siquiera reciba** un `acquire` si no hay unidades, así que **no hace falta guardar pedidos pendientes**. Y no hay busy waiting, porque la guarda **bloquea** en lugar de girar. La solución es mucho más concisa.
+
+### Intercambio de valores simétrico, sin deadlock
+
+```text
+process P1 {
+  int valor1 = 1, valor2;
+  if P2 ! (valor1) → P2 ? (valor2);
+  □  P2 ? (valor2) → P2 ! (valor1);
+  fi
+}
+process P2 {
+  int valor1, valor2 = 2;
+  if P1 ! (valor2) → P1 ? (valor1);
+  □  P1 ? (valor1) → P1 ! (valor2);
+  fi
+}
+```
+
+Es **simétrica** y **no tiene deadlock**: el no determinismo de los dos lados hace que las comunicaciones se acoplen bien. Si P1 elige enviar, P2 tiene la opción de recibir. La contra es que es **más compleja** que la de PMA.
+
+## Criba de Eratóstenes
+
+**El problema:** generar todos los primos entre 2 y n. El algoritmo secuencial toma el 2 y tacha sus múltiplos, toma el siguiente que quedó (3) y tacha los suyos, y así hasta el final. Los que quedan son primos.
+
+**Paralelización: un pipeline de filtros.**
+
+- Cada proceso `Criba[i]` recibe un stream de números de su predecesor.
+- **El primer número que recibe es primo**, y lo guarda en `p`.
+- Después **deja pasar solo los que no son múltiplos de `p`**.
+
+```text
+process Criba[1] {
+  int p = 2;
+  for [i = 3 to n by 2] Criba[2] ! (i);              # solo impares
+}
+process Criba[i = 2 to L] {
+  int p, proximo;
+  Criba[i-1] ? (p);                                  # el primero es primo
+  do Criba[i-1] ? (proximo) →
+    if ((proximo mod p) <> 0) and (i < L) → Criba[i+1] ! (proximo);
+    fi
+  od
+}
+```
+
+- **L**, la cantidad de procesos, tiene que alcanzar para todos los primos hasta n.
+- Salvo `Criba[1]`, los procesos **terminan bloqueados** esperando un mensaje que no llega. Cuando el programa para, los `p` de los procesos son los primos. Con **centinelas** se puede hacer que terminen prolijamente.
+
+## Ordenar un arreglo
+
+<Exam when={["ago-22"]} label="Ordenar con 2 procesos y con odd-even exchange" />
+
+### Con 2 procesos
+
+**El problema:** n valores, con n par. P1 tiene n/2 y P2 tiene los otros n/2. Al final, P1 tiene que tener **los n/2 menores** y P2 los n/2 mayores, cada uno ordenado.
+
+**La idea:**
+
+1. Cada uno **ordena su mitad**.
+2. Después **intercambian**: P1 le manda **su mayor** a P2, y P2 le manda **su menor** a P1.
+3. Repiten **mientras el mayor de P1 sea mayor que el menor de P2**.
+
+```text
+process P1 {
+  int nuevo, a1[1:n/2];  const mayor = n/2;
+  ordenar a1;
+  P2 ! (a1[mayor]);
+  P2 ? (nuevo);
+  do a1[mayor] > nuevo →
+    poner nuevo en su lugar en a1, descartando el viejo a1[mayor];
+    P2 ! (a1[mayor]);
+    P2 ? (nuevo);
+  od
+}
+process P2 {
+  int nuevo, a2[1:n/2];  const menor = 1;
+  ordenar a2;
+  P1 ? (nuevo);
+  P1 ! (a2[menor]);
+  do a2[menor] < nuevo →
+    poner nuevo en su lugar en a2, descartando el viejo a2[menor];
+    P1 ? (nuevo);
+    P1 ! (a2[menor]);
+  od
+}
+```
+
+<Note kind="warn">
+En la diapositiva de la teoría, la última línea del `do` de P2 dice `P1 ? (a2[menor])`, pero tiene que ser **`P1 ! (a2[menor])`**: P2 recibe el nuevo valor y **envía** su menor. Si lo copiás de ahí, revisalo.
+</Note>
+
+- **Por qué es asimétrica:** las sentencias son bloqueantes, así que **P1 primero envía y después recibe, y P2 al revés**. Si los dos enviaran primero, habría deadlock.
+- **Versión simétrica con comunicación guardada:** `if P2 ? (nuevo) → P2 ! (a1[mayor]) □ P2 ! (a1[mayor]) → P2 ? (nuevo) fi`. Es más costosa de implementar.
+
+**¿Cuántos mensajes? (lo tomaron en ago-22)** Cada intercambio son **2 mensajes**, uno en cada sentido.
+
+| Caso | Intercambios | Mensajes |
+|---|---|---|
+| **Mejor:** ya estaban bien repartidos | 1 (solo para detectar que no hay que hacer nada) | **2** |
+| **Peor:** todos estaban del lado equivocado | n/2 + 1 (n/2 para mover cada valor, más 1 para detectar el fin) | **2(n/2 + 1) = n + 2** |
+
+### Con b procesos: odd-even exchange sort
+
+**El problema generalizado:** b procesos `P[1..b]`, cada uno con n/b valores. Cada uno **ordena su parte** y después se aplica el **compare-and-exchange** de antes, entre vecinos y **en rondas alternadas**:
+
+- **Rondas impares:** los procesos **impares** hacen de P1 con su vecino derecho, que hace de P2. Se emparejan (1,2), (3,4), …
+- **Rondas pares:** los **pares** hacen de P1. Se emparejan (2,3), (4,5), …
+
+**Ejemplo con b = 4**, un valor por proceso:
+
+| Ronda | P[1] | P[2] | P[3] | P[4] |
+|---|---|---|---|---|
+| 0 | 8 | 7 | 6 | 5 |
+| 1 | 7 | 8 | 5 | 6 |
+| 2 | 7 | 5 | 8 | 6 |
+| 3 | 5 | 7 | 6 | 8 |
+| 4 | 5 | 6 | 7 | 8 |
+
+**¿Cómo saben que terminó?** Ningún proceso lo puede saber solo, porque cada uno ve únicamente su parte y la del vecino. Hay dos opciones:
+
+| Opción | Costo |
+|---|---|
+| **Coordinador:** después de cada ronda, todos le dicen si cambiaron algo | **2b mensajes** de overhead por ronda |
+| **Rondas suficientes:** hacer al menos **b rondas**, que garantizan el orden | Cada proceso intercambia hasta **n/b + 1** mensajes por ronda, así que en total son hasta **b² · (n/b + 1)** |
+
+## Resumen en una línea cada uno
+
+- **PMS:** `sync_send` bloquea hasta que el receptor recibe. Hay menos concurrencia y más riesgo de deadlock que en PMA.
+- **Buffer en PMS:** hay que programarlo como un proceso, porque no viene implícito.
+- **CSP:** `!` envía y `?` recibe. Cuando coinciden, se ejecutan juntos: es una asignación distribuida.
+- **Guarda `B; C → S`:** éxito si B es true y C no demora, falla si B es false, bloqueo si B es true y C tiene que esperar.
+- **`if`:** elige entre las exitosas, espera si solo hay bloqueadas, y termina sin efecto si todas fallan. **`do`:** repite hasta que todas fallen.
+- **Intercambio simétrico:** con guardas no hay deadlock.
+- **Criba:** un pipeline donde el primer número que recibe cada filtro es primo.
+- **Ordenar con 2 procesos:** 2 mensajes en el mejor caso, n + 2 en el peor. **Odd-even:** b rondas.
+
+<Practice question="Con el if del ejercicio de abr-23, ¿qué pasa si A = 0, B = 1 y solo P3 envía 4? ¿Y si lo reescribís como do en lugar de if, con A = 0, B = 0 y P2 y P3 enviando una vez cada uno?" />

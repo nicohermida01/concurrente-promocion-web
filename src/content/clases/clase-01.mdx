@@ -1,0 +1,318 @@
+---
+numero: 1
+titulo: Conceptos básicos, atomicidad y propiedades
+teoria: Teoría 1
+resumen: Concurrente, paralelo y distribuido. Comunicación y sincronización. Deadlock. Granularidad. if/do no determinísticos. Atomicidad e interleaving. ASV. await. Seguridad, vida y fairness.
+tomado: ["oct-22", "mar-23", "abr-23", "jun-23", "sep-23", "dic-24"]
+---
+import Exam from '../../components/Exam.astro';
+import Note from '../../components/Note.astro';
+import Practice from '../../components/Practice.astro';
+import InterleavingChart from '../../components/InterleavingChart.astro';
+import DeadlockCycle from '../../components/DeadlockCycle.astro';
+
+De esta teoría salen tres preguntas que se repiten un montón en las promos y los finales: **definir programa concurrente, paralelo y distribuido**, **la propiedad ASV** y **la semántica de `if`/`do`**. Cada tema que ya tomaron lo vas a ver marcado con las fechas en que apareció.
+
+## Concurrente vs. paralelo vs. distribuido
+
+<Exam when={["oct-22", "abr-23", "dic-24"]} />
+
+Esta pregunta te la regalan, así que tiene que salirte de memoria:
+
+- **Programa concurrente:** especifica **dos o más procesos secuenciales** que pueden ejecutarse al mismo tiempo y que **interactúan** (se comunican y se sincronizan) para resolver un problema. Es un concepto de **software**: no depende del hardware ni de la cantidad de procesadores. En un solo procesador, la concurrencia se logra intercalando la ejecución (time slicing).
+- **Programa paralelo:** es un programa concurrente que **se ejecuta en varios procesadores al mismo tiempo**, con el objetivo principal de **reducir el tiempo de ejecución**. Suele asociarse a memoria compartida o a máquinas fuertemente acopladas.
+- **Programa distribuido:** es un programa concurrente cuyos procesos corren en **procesadores conectados por una red, sin memoria compartida**. Por eso la única forma de interactuar es el **pasaje de mensajes**.
+
+<Note kind="key">
+La idea clave es que concurrencia es el concepto general, y paralelo y distribuido son casos particulares según **dónde** corren los procesos y **cómo** se comunican.
+</Note>
+
+## Comunicación y sincronización
+
+- **Comunicación:** los procesos se comunican por **memoria compartida** o por **pasaje de mensajes**.
+- **Sincronización:** es tener información sobre otro proceso para coordinarse. Hay dos tipos:
+  - **Por exclusión mutua:** un solo proceso a la vez dentro de la sección crítica.
+  - **Por condición:** el proceso se demora hasta que se cumpla una condición.
+  - El ejemplo canónico que usa los dos es el **buffer limitado** de productores y consumidores.
+- **Interferencia:** pasa cuando un proceso invalida las suposiciones que hizo otro. Por ejemplo, otro proceso pone `y = 0` entre tu `if (y<>0)` y tu `x/y`.
+
+## Deadlock (interbloqueo)
+
+**Deadlock** es cuando dos o más procesos quedan **bloqueados para siempre**, porque cada uno espera algo que tiene otro proceso que también está esperando. Nadie avanza y nadie va a avanzar nunca.
+
+**Analogía:** dos autos en un puente angosto de una sola mano, uno de cada lado. Ninguno puede avanzar hasta que el otro retroceda, y ninguno retrocede. Quedan ahí para siempre.
+
+**En código:** hay dos recursos, una impresora (A) y un scanner (B).
+
+```text
+process P1 {               process P2 {
+  tomar(A);                  tomar(B);
+  tomar(B);  // espera       tomar(A);  // espera
+  ...                        ...
+}                          }
+```
+
+<DeadlockCycle />
+
+1. P1 toma A.
+2. P2 toma B.
+3. P1 pide B, que lo tiene P2, y espera.
+4. P2 pide A, que lo tiene P1, y espera.
+
+**Los dos esperan para siempre.** Esto es deadlock.
+
+### Las 4 condiciones
+
+Para que haya deadlock tienen que darse **las cuatro a la vez**. Miralas sobre el ejemplo:
+
+| Condición | Qué significa | En el ejemplo |
+|---|---|---|
+| **Recursos reusables serialmente** | El recurso lo usa uno a la vez (exclusión mutua) | La impresora no se comparte |
+| **Adquisición incremental** | Me quedo con lo que tengo mientras pido más | P1 retiene A mientras pide B |
+| **No preemption** | Nadie me puede sacar un recurso a la fuerza, lo suelto yo | Nadie le quita A a P1 |
+| **Espera cíclica** | Se forma un círculo de esperas | P1 espera a P2 y P2 espera a P1 |
+
+<Note kind="key">
+Si rompés **una sola** de las cuatro, el deadlock es imposible. Por ejemplo, si **todos piden los recursos en el mismo orden** (primero A, después B), no se puede formar el círculo.
+</Note>
+
+### ¿Cómo lo evitamos? Tres formas
+
+**Soltar antes de pedir** (rompe la adquisición incremental). Cada proceso suelta lo que tiene antes de pedir otro recurso, así que nunca retiene algo mientras espera:
+
+```text
+process P1 {               process P2 {
+  tomar(A); usar A;          tomar(B); usar B;
+  liberar(A);                liberar(B);
+  tomar(B); usar B;          tomar(A); usar A;
+  liberar(B);                liberar(A);
+}                          }
+```
+
+<Note kind="warn">
+Esta solución sirve si el proceso **no necesita los dos recursos al mismo tiempo**. Si la tarea es "escanear e imprimir a la vez", soltar A antes de pedir B no te sirve.
+</Note>
+
+**Pedir todo junto, de forma atómica** (también rompe la adquisición incremental). Con `<tomar(A); tomar(B)>` o consigo los dos, o no tomo ninguno y espero sin retener nada. La desventaja es que el recurso queda tomado más tiempo del necesario y baja la concurrencia.
+
+**Orden global de recursos** (rompe la espera cíclica). Todos piden **primero A y después B**, así que P2 nunca puede tener B mientras espera A y el círculo no se forma. Es la solución más usada en la práctica, porque podés retener varios recursos a la vez sin riesgo.
+
+**Otras situaciones no deseadas:** la **inanición** (un proceso nunca accede al recurso) y el **overloading** (se le asigna a un proceso más carga de la que puede procesar).
+
+## Granularidad
+
+<Exam when={["jun-23", "sep-23", "dic-24"]} label="Base de la pregunta de los dos programas con EOS" />
+
+**Granularidad = relación entre cómputo y comunicación.**
+
+- **Grano fino:** mucha comunicación y poco cómputo entre mensajes.
+- **Grano grueso:** mucho cómputo y pocos mensajes.
+
+La arquitectura tiene que acompañar. En un cluster, que es de grano grueso, conviene el programa que **acumula y manda pocos mensajes**.
+
+## Sentencias: `if`, `do`, `co` y `process`
+
+- **`if` guardado:** `if B1 → S1 □ B2 → S2 fi`
+  - Si **varias guardas son verdaderas**, elige una de forma **no determinística**.
+  - Si **ninguna** es verdadera, el `if` **no tiene efecto** (equivale a skip).
+- **`do` guardado:** repite hasta que **todas** las guardas sean falsas, y elige de forma no determinística cuando hay varias verdaderas.
+- **`co S1 // S2 oc`:** el código que lo contiene **espera** a que terminen todas las Si.
+- **`process`:** corre en **background**, nadie lo espera.
+
+Mirá el ejemplo 3 de la teoría. Con `if p>2 → p*2 □ p<6 → p+4 □ p==4 → p/2 fi`:
+
+| p inicial | Guardas verdaderas | Resultado posible |
+|---|---|---|
+| 1 | `p<6` | 5 |
+| 3 | `p>2`, `p<6` | 6 o 7 |
+| 4 | las tres | 8 u 2 |
+| 7 | `p>2` | 14 |
+
+<Note kind="tip">
+Esto es la base de la **comunicación guardada** de CSP, que también toman mucho. Ahí la guarda suma una condición de comunicación y se pueden bloquear. Lo vemos en la Teoría 6.
+</Note>
+
+## Atomicidad e interleaving
+
+- **Acción atómica:** una transformación de estado **indivisible**; sus estados intermedios no los ve nadie.
+- **Interleaving:** la ejecución concurrente es un intercalado de acciones atómicas. Cada intercalado posible es una **historia** (trace).
+  - El programa tiene que ser correcto **para todas las historias**, sin depender del tiempo absoluto.
+- `X = X + 1` **no es atómica**: se descompone en Load, Add y Store.
+  - Con 2 procesos que hacen N iteraciones cada uno, X puede terminar valiendo **desde 2 hasta 2N**.
+
+<InterleavingChart />
+
+El caso de 2, paso a paso:
+
+1. P1 carga X=0.
+2. P2 hace N−1 iteraciones.
+3. P1 guarda 1.
+4. P2 carga 1.
+5. P1 termina sus iteraciones.
+6. P2 incrementa y guarda **2**.
+
+Moraleja de la teoría: *no podés confiar en la intuición*.
+
+## ASV: «A lo sumo una vez»
+
+<Exam when={["oct-22", "mar-23", "jun-23", "sep-23"]} label="La pregunta más repetida" />
+
+**Referencia crítica:** una referencia a una variable que **modifica otro proceso**.
+
+**Una asignación `x = e` cumple ASV si se da una de estas dos condiciones:**
+
+1. `e` tiene **a lo sumo una** referencia crítica **y** ningún otro proceso referencia `x`.
+2. `e` **no tiene** referencias críticas. En ese caso, otros procesos sí pueden leer `x`.
+
+Una **expresión** que no está en una asignación cumple ASV si tiene a lo sumo una referencia crítica.
+
+**Efecto (esto es lo que piden con "¿qué efecto tiene?"):** si una sentencia cumple ASV, su ejecución **parece atómica**, porque la variable compartida se lee o se escribe **una sola vez**. Ningún otro proceso puede observar un estado intermedio que cambie el resultado. Por eso **no hace falta sincronizarla** con `< >`. Si **no** cumple ASV, puede haber resultados imposibles para una versión atómica, y hay que usar `<x = e>` o algún mecanismo de exclusión mutua.
+
+**Ejemplos (te los piden justificados):**
+
+| Código | ¿Cumple ASV? | Resultado |
+|---|---|---|
+| `co x=x+1 // y=y+1 oc` | Sí, no hay referencias críticas | Siempre x=1, y=1 |
+| `co x=y+1 // y=y+1 oc` | Sí. La primera tiene una sola referencia crítica (y) y nadie más usa x. La segunda no tiene referencias críticas | y=1, x=1 o 2. Los dos resultados son válidos atómicamente |
+| `co x=y+1 // y=x+1 oc` | **No**. Cada una lee una variable que escribe el otro proceso **y** escribe una que lee el otro | Atómicamente debería dar (1,2) o (2,1), pero puede dar **x=1, y=1**, que es un error |
+| `co x=x+1 // x=x+1 oc` | **No**. x es referenciada por el otro proceso | Puede dar 1 en lugar de 2 |
+
+### Un detalle fino que te diferencia en el examen
+
+No cumplir ASV **no significa "da mal sí o sí"**. Significa que **no podés garantizar** que la sentencia se comporte como atómica. A veces zafás y a veces no.
+
+Con `co x = y + z // y = 1 // z = 2 oc`, la asignación no cumple ASV (tiene dos referencias críticas), pero los valores posibles de x son **0, 1, 2 y 3**, y los cuatro también salen si fuera atómica. Ahí la falta de ASV no produce ningún resultado anómalo.
+
+| x | Historia que lo produce |
+|---|---|
+| 0 | `x = y + z` lee y y z antes de que nadie escriba |
+| 1 | ya se ejecutó `y = 1` y todavía no `z = 2` |
+| 2 | ya se ejecutó `z = 2` y todavía no `y = 1` |
+| 3 | `x = y + z` lee después de las dos escrituras |
+
+**El caso donde no zafás** es el ejemplo 2 de la teoría:
+
+```text
+x = 2; y = 2;
+co z = x + y  //  x = 3; y = 4;  oc
+```
+
+Ahí x e y las modifica **el mismo proceso, en secuencia**. Los estados reales por los que pasa el programa son (2,2), (3,2) y (3,4), así que una `z = x + y` atómica solo podría dar **4, 5 o 7**. Pero puede pasar esto:
+
+1. Se lee **x = 2**.
+2. El otro proceso ejecuta `x = 3; y = 4`.
+3. Se lee **y = 4**.
+4. **z = 6.**
+
+El 6 corresponde al estado **(x=2, y=4), que nunca existió.**
+
+<Note kind="key">
+**Frase para el examen:** si una sentencia cumple ASV, su ejecución **parece atómica**, porque lee o escribe la variable compartida una sola vez. Si no la cumple, puede leer valores de **estados distintos** del programa y combinarlos en un resultado que no corresponde a ningún estado real. Por eso hay que hacerla atómica con `< >`.
+</Note>
+
+## `await`: acciones atómicas de grano grueso
+
+- **`<S>`** ejecuta S de forma atómica. Esto es sincronización por **exclusión mutua**.
+- **`<await (B) S>`** espera a que B sea verdadera y ejecuta S de forma atómica. Esto es sincronización por **condición** + exclusión mutua.
+  - Si B cumple ASV, `<await (B)>` se puede implementar con **busy waiting**: `while (not B) skip;`.
+- **Costo:** es muy expresivo, pero la forma general es cara de implementar. Por eso después aparecen los semáforos y los monitores.
+
+## Propiedades: seguridad y vida
+
+Una **propiedad** es algo que querés que se cumpla **en todas las ejecuciones posibles** del programa. Acordate que en concurrencia hay muchas ejecuciones posibles por el interleaving. Todas las propiedades se clasifican en dos grupos.
+
+### Seguridad (safety): "nunca pasa nada malo"
+
+Es la garantía de que el programa **nunca llega a un estado incorrecto**.
+
+- **Ejemplo:** exclusión mutua. *Nunca* hay dos procesos a la vez en la sección crítica.
+- **Ejemplo:** nunca se divide por cero.
+- **Analogía:** el semáforo de una esquina **nunca** está en verde para las dos calles al mismo tiempo.
+
+### Vida (liveness): "eventualmente pasa algo bueno"
+
+Es la garantía de que el programa **progresa**: lo que tiene que pasar, en algún momento pasa.
+
+- **Ejemplo:** todo proceso que quiere entrar a la sección crítica *eventualmente* entra.
+- **Ejemplo:** el programa *eventualmente* termina, y un mensaje enviado *eventualmente* llega.
+- **Analogía:** si estás esperando en el semáforo, *en algún momento* se te pone verde.
+
+**Cómo se ve cuando fallan:**
+
+- Una falla de seguridad deja el sistema **roto**: datos inconsistentes, dos procesos en la sección crítica.
+- Una falla de vida deja el sistema **trabado**: alguien no avanza nunca. **El deadlock es una falla de vida.**
+
+**Fijate que se necesitan las dos.** Un semáforo que está **siempre en rojo** cumple seguridad perfecto, porque nunca chocan. Pero no cumple vida, porque nadie pasa nunca.
+
+<Note kind="key">
+**Corrección total** = corrección parcial (seguridad: si termina, el resultado es correcto) **+** terminación (vida: efectivamente termina).
+</Note>
+
+## Fairness (equidad)
+
+Primero el problema. Cuando hay varios procesos listos para ejecutar, **alguien decide cuál ejecuta ahora**: el **scheduler**, con su **política de scheduling**. La pregunta es: **¿esa política le da chance a todos, o puede ignorar a uno para siempre?**
+
+**Fairness** es justamente eso: la garantía de que **todo proceso tiene chance de avanzar**, sin importar lo que hagan los demás.
+
+**Analogía:** una fila en un kiosco. Si el kiosquero atiende siempre a los que gritan más fuerte, un tímido puede **no ser atendido nunca**, aunque haya llegado primero. Eso es *no fair*, y lo que le pasa al tímido es **inanición** (starvation).
+
+### Ejemplo de la teoría: ¿por qué importa?
+
+```text
+bool continue = true;
+co
+  while (continue);      // proceso 1: da vueltas mientras continue sea true
+//
+  continue = false;      // proceso 2: lo frena
+oc
+```
+
+Supongamos **un solo procesador** y la política "le doy el procesador a un proceso **hasta que termine o se bloquee**":
+
+- Si arranca el proceso 1, **nunca termina** (es un loop infinito) y **nunca se bloquea**.
+- El proceso 2 **nunca ejecuta**, así que `continue` nunca pasa a false.
+- **El programa no termina jamás.** Esa política **no es fair**.
+
+Con **round-robin** (cada proceso ejecuta un ratito, un *quantum*, y le cede el lugar al siguiente), el proceso 2 en algún momento ejecuta y el programa termina. Round-robin **sí es fair**.
+
+### Los 3 niveles de fairness
+
+Para entenderlos necesitás distinguir dos tipos de acciones:
+
+- **Incondicional:** la puede ejecutar en cualquier momento, no espera nada. Ejemplo: `x = x + 1`.
+- **Condicional:** tiene que esperar que algo sea verdadero. Ejemplo: `<await (B) S>` espera que B sea true.
+
+Los niveles, de menos exigente a más exigente:
+
+1. **Fairness incondicional.** Toda acción **incondicional** que está lista para ejecutar **en algún momento se ejecuta**. Es lo que arregla el ejemplo de recién. Round-robin la cumple.
+2. **Fairness débil.** Es incondicional y además toda acción **condicional** se ejecuta en algún momento, **si su condición se vuelve true y se queda en true**. El problema es que si la condición se prende y se apaga, la fairness débil **no te garantiza nada**: el scheduler puede mirar tu condición justo cada vez que está en false.
+3. **Fairness fuerte.** Es incondicional y además toda acción condicional se ejecuta en algún momento, **si su condición es true infinitas veces**, aunque también sea false otras tantas.
+
+**Ejemplo de la teoría** que muestra la diferencia entre débil y fuerte:
+
+```text
+bool continue = true, try = false;
+co
+  while (continue) { try = true; try = false; }   // proceso 1: prende y apaga try
+//
+  <await (try) continue = false>                  // proceso 2: espera ver try en true
+oc
+```
+
+- `try` **se prende y se apaga** todo el tiempo. Nunca *queda* en true.
+- **Con fairness débil:** no hay garantía de que termine, porque la condición de `await` nunca *permanece* verdadera. El scheduler podría darle el turno al proceso 2 siempre justo cuando `try` está en false.
+- **Con fairness fuerte:** `try` es true **infinitas veces**, así que en algún momento el proceso 2 la agarra en true y el programa **termina**.
+
+**¿Por qué no usamos siempre fairness fuerte?** Porque **no es práctico implementarla**. Round-robin es práctico pero solo llega a **débil**.
+
+## Resumen en una línea cada uno
+
+- **Deadlock:** procesos esperándose en círculo para siempre.
+- **Seguridad:** nunca pasa nada malo.
+- **Vida:** en algún momento pasa lo bueno. El deadlock la rompe.
+- **Fairness:** el scheduler no ignora a nadie para siempre.
+- **Incondicional, débil y fuerte:** cada nivel garantiza más cuando hay condiciones de espera (`await`).
+
+<Practice question="Sea int x=0, y=0, z=0; y co x = y + z // y = 1 // z = 2 oc. ¿Cumple ASV la primera asignación? Justificá y decí todos los valores finales posibles de x.">
+No cumple ASV: la expresión `y + z` tiene **dos referencias críticas** (y la modifica un proceso y z la modifica otro). Los valores posibles de x son **0, 1, 2 y 3**, y los cuatro también saldrían si la asignación fuera atómica. Mirá el detalle fino de la sección de ASV.
+</Practice>

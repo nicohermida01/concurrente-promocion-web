@@ -1,0 +1,68 @@
+---
+/** Speedup and efficiency for the exam's speedup functions, plus Amdahl with 80% parallel code. */
+const P = 32;
+const ps = Array.from({ length: P }, (_, i) => i + 1);
+const curves = [
+  { id: 'ideal', label: 'S = p (ideal)', f: (p: number) => p, cls: 'ideal' },
+  { id: 'pm1', label: 'S = p − 1', f: (p: number) => Math.max(p - 1, 0), cls: 'c1' },
+  { id: 'pm5', label: 'S = p − 5', f: (p: number) => Math.max(p - 5, 0), cls: 'c3' },
+  { id: 'half', label: 'S = p / 2', f: (p: number) => p / 2, cls: 'c2' },
+  { id: 'amdahl', label: 'Amdahl, 80 % paralelo', f: (p: number) => 1 / (0.2 + 0.8 / p), cls: 'c4' },
+];
+const W = 300;
+const H = 220;
+const L = 34;
+const B = 28;
+const sx = (p: number) => L + ((p - 1) / (P - 1)) * (W - L - 10);
+const syS = (s: number) => H - B - (s / P) * (H - B - 12);
+const syE = (e: number) => H - B - e * (H - B - 12);
+const path = (fy: (p: number) => number) => ps.map((p, i) => `${i ? 'L' : 'M'}${sx(p).toFixed(1)},${fy(p).toFixed(1)}`).join(' ');
+---
+<figure class="sp diagram" data-reveal>
+  <div class="pair">
+    <div>
+      <p class="ttl">Speedup S(p)</p>
+      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Speedup en función de la cantidad de procesadores para las funciones del examen y para Amdahl">
+        {[0, 8, 16, 24, 32].map((v) => (<g class="grid"><line x1={L} x2={W - 10} y1={syS(v)} y2={syS(v)} /><text x={L - 6} y={syS(v) + 4} text-anchor="end">{v}</text></g>))}
+        {[1, 8, 16, 24, 32].map((v) => (<text class="xt" x={sx(v)} y={H - B + 16} text-anchor="middle">{v}</text>))}
+        {curves.map((c, i) => <path class={`ln ${c.cls}`} style={`--i:${i}`} d={path((p) => syS(c.f(p)))} pathLength="1" />)}
+      </svg>
+    </div>
+    <div>
+      <p class="ttl">Eficiencia E(p) = S / p</p>
+      <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Eficiencia en función de la cantidad de procesadores">
+        {[0, 0.25, 0.5, 0.75, 1].map((v) => (<g class="grid"><line x1={L} x2={W - 10} y1={syE(v)} y2={syE(v)} /><text x={L - 6} y={syE(v) + 4} text-anchor="end">{v}</text></g>))}
+        {[1, 8, 16, 24, 32].map((v) => (<text class="xt" x={sx(v)} y={H - B + 16} text-anchor="middle">{v}</text>))}
+        {curves.map((c, i) => <path class={`ln ${c.cls}`} style={`--i:${i}`} d={path((p) => syE(c.f(p) / p))} pathLength="1" />)}
+      </svg>
+    </div>
+  </div>
+  <ul class="legend">
+    {curves.map((c) => <li class={c.cls}><span class="sw"></span>{c.label}</li>)}
+  </ul>
+  <figcaption>Eje horizontal: cantidad de procesadores p, de 1 a 32. Fijate que p − 1 y p − 5 tienden a eficiencia 1, p / 2 se queda en 0,5, y Amdahl nunca pasa de un speedup de 5.</figcaption>
+</figure>
+
+<style>
+  .sp { margin: 2.2em 0 !important; }
+  .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.2rem; border-top: 2px solid var(--ink); padding-top: 0.7rem; }
+  .ttl { margin: 0 0 0.3rem; font-family: var(--face-frame); font-stretch: 74%; font-weight: 800; text-transform: uppercase; font-size: 0.8rem; letter-spacing: 0.03em; }
+  svg { display: block; width: 100%; height: auto; font-family: var(--face-frame); font-variant-numeric: tabular-nums; }
+  .grid line { stroke: var(--grid); stroke-width: 1; }
+  .grid text, .xt { font-size: 10px; fill: var(--ink-soft); }
+  .ln { fill: none; stroke-width: 2.4; stroke-linejoin: round; stroke-dasharray: 1; stroke-dashoffset: 0; transition: stroke-dashoffset 1100ms var(--ease-out); transition-delay: calc(var(--i) * 220ms); }
+  :global(html.js) .diagram:not(.in-view) .ln { stroke-dashoffset: 1; }
+  .ideal { --c: var(--grid-strong); }
+  .c1 { --c: var(--p1); }
+  .c2 { --c: var(--p2); }
+  .c3 { --c: var(--p3); }
+  .c4 { --c: var(--ink); }
+  .ln { stroke: var(--c); }
+  .ln.ideal { stroke-dasharray: 0.02 0.015; stroke-width: 1.6; }
+  .legend { list-style: none; margin: 0.6rem 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0.3rem 1rem; font-family: var(--face-frame); font-stretch: 80%; font-size: 0.82rem; font-weight: 700; }
+  .legend li { display: inline-flex; align-items: center; gap: 0.4rem; }
+  .sw { width: 1.4rem; height: 3px; background: var(--c); }
+  figcaption { font-family: var(--face-frame); font-stretch: 85%; font-size: 0.86rem; color: var(--ink-soft); margin-top: 0.5rem; }
+  @media (max-width: 560px) { .pair { grid-template-columns: 1fr; } }
+  @media (prefers-reduced-motion: reduce) { .ln { transition-duration: 1ms; transition-delay: 0ms; } }
+</style>

@@ -1,0 +1,166 @@
+---
+/**
+ * Butterfly barrier drawn as a timetable: each process is a vertical track,
+ * and at stage s it crosses with its partner at distance 2^(s-1).
+ * The stages draw in order when the figure scrolls into view.
+ */
+interface Props {
+  n?: number;
+}
+const { n = 16 } = Astro.props;
+const stages = Math.log2(n);
+const W = 1000;
+const left = 120;
+const right = 20;
+const top = 46;
+const stageH = 92;
+const H = top + stages * stageH + 30;
+const colX = (i: number) => left + (i * (W - left - right)) / (n - 1);
+const levelY = (s: number) => top + s * stageH;
+
+const crossings: { s: number; i: number; j: number }[] = [];
+for (let s = 1; s <= stages; s++) {
+  const d = 2 ** (s - 1);
+  for (let i = 0; i < n; i++) {
+    const j = i ^ d;
+    crossings.push({ s, i, j });
+  }
+}
+---
+<figure class="butterfly diagram" data-reveal>
+  <svg viewBox={`0 0 ${W} ${H}`} role="img" aria-labelledby="bf-title bf-desc">
+    <title id="bf-title">Butterfly Barrier para N = {n}</title>
+    <desc id="bf-desc">
+      {stages} etapas. En la etapa s, cada proceso se sincroniza con el que está a distancia 2 elevado a s menos 1: distancias 1, 2, 4 y 8.
+    </desc>
+
+    {Array.from({ length: stages }, (_, k) => (
+      <g class="stage-label" style={`--s:${k}`}>
+        <text x={left - 26} y={levelY(k) + stageH / 2 - 3} text-anchor="end" class="st">Etapa {k + 1}</text>
+        <text x={left - 26} y={levelY(k) + stageH / 2 + 14} text-anchor="end" class="dist">d = {2 ** k}</text>
+      </g>
+    ))}
+
+    {Array.from({ length: n }, (_, i) => (
+      <g class="track">
+        <line x1={colX(i)} x2={colX(i)} y1={levelY(0) - 8} y2={levelY(stages) + 8} />
+        <text x={colX(i)} y={top - 18} text-anchor="middle">{i + 1}</text>
+        <circle cx={colX(i)} cy={levelY(stages) + 8} r="3.5" class="arrive" />
+      </g>
+    ))}
+
+    {crossings.map(({ s, i, j }) => (
+      <line
+        class="cross"
+        style={`--s:${s - 1}`}
+        x1={colX(i)}
+        y1={levelY(s - 1) + 10}
+        x2={colX(j)}
+        y2={levelY(s) - 10}
+        pathLength="1"
+      />
+    ))}
+
+    {Array.from({ length: stages + 1 }, (_, s) => (
+      <line class="level" x1={left - 8} x2={W - right} y1={levelY(s)} y2={levelY(s)} />
+    ))}
+  </svg>
+  <figcaption>
+    Los números de arriba son los procesos. Cada cruce une a dos compañeros de etapa. Después de la etapa 4, cada proceso quedó conectado, directa o indirectamente, con los 16.
+  </figcaption>
+</figure>
+
+<style>
+  .butterfly {
+    margin: 2.2em 0 !important;
+  }
+  svg {
+    display: block;
+    width: 100%;
+    height: auto;
+    font-family: var(--face-frame);
+    font-stretch: 72%;
+    font-variant-numeric: tabular-nums;
+  }
+  .track line {
+    stroke: var(--grid);
+    stroke-width: 1;
+  }
+  .track text {
+    font-size: 15px;
+    font-weight: 700;
+    fill: var(--ink);
+  }
+  .arrive {
+    fill: var(--p3);
+  }
+  .level {
+    stroke: var(--grid-strong);
+    stroke-width: 1;
+    stroke-dasharray: 3 4;
+  }
+  .stage-label .st {
+    font-size: 15px;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.03em;
+    fill: var(--ink);
+  }
+  .stage-label .dist {
+    font-size: 13px;
+    fill: var(--p1);
+    font-weight: 700;
+  }
+  .cross {
+    stroke: var(--p1);
+    stroke-width: 2.4;
+    stroke-linecap: round;
+    stroke-dasharray: 1;
+    stroke-dashoffset: 0;
+    transition: stroke-dashoffset 650ms var(--ease-out);
+    transition-delay: calc(var(--s) * 750ms + 120ms);
+  }
+  .stage-label {
+    transition: opacity 400ms var(--ease-out);
+    transition-delay: calc(var(--s) * 750ms);
+  }
+  .arrive {
+    transition: opacity 400ms var(--ease-out), transform 400ms var(--ease-out);
+    transition-delay: 3150ms;
+    transform-box: fill-box;
+    transform-origin: center;
+  }
+  :global(html.js) .diagram:not(.in-view) .cross {
+    stroke-dashoffset: 1;
+  }
+  :global(html.js) .diagram:not(.in-view) .stage-label {
+    opacity: 0.25;
+  }
+  :global(html.js) .diagram:not(.in-view) .arrive {
+    opacity: 0;
+    transform: scale(0.2);
+  }
+  figcaption {
+    font-family: var(--face-frame);
+    font-stretch: 85%;
+    font-size: 0.86rem;
+    color: var(--ink-soft);
+    margin-top: 0.5rem;
+  }
+  @media (max-width: 640px) {
+    .butterfly {
+      overflow-x: auto;
+    }
+    svg {
+      min-width: 36rem;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .cross,
+    .stage-label,
+    .arrive {
+      transition-duration: 1ms;
+      transition-delay: 0ms;
+    }
+  }
+</style>

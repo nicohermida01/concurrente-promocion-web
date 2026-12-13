@@ -1,0 +1,101 @@
+---
+/** "Tomado en" stamp. On wide screens it hangs in the right margin with a leader line. */
+interface Props {
+  when: string[];
+  label?: string;
+}
+const { when, label } = Astro.props;
+---
+<aside class="exam" aria-label={`Tomado en examen: ${when.join(', ')}`}>
+  <div class="stamp">
+    <span class="leader" aria-hidden="true"></span>
+    <span class="head">Tomado en</span>
+    <span class="dates">
+      {when.map((d) => <span class="date">{d}</span>)}
+    </span>
+    {label && <span class="label">{label}</span>}
+  </div>
+</aside>
+
+<style>
+  .exam {
+    font-family: var(--face-frame);
+    font-variant-numeric: tabular-nums;
+  }
+  .stamp {
+    display: inline-flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 0.35rem 0.5rem;
+    border-top: 2px solid var(--p2);
+    padding-top: 0.35rem;
+    max-width: 100%;
+  }
+  .head {
+    font-stretch: 70%;
+    font-weight: 800;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    font-size: 0.74rem;
+    color: var(--p2);
+  }
+  .dates {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 0.3rem;
+  }
+  .date {
+    font-stretch: 78%;
+    font-weight: 700;
+    font-size: 0.8rem;
+    background: var(--p2);
+    color: var(--paper);
+    padding: 0.05rem 0.38rem;
+    border-radius: 2px;
+  }
+  .label {
+    flex-basis: 100%;
+    font-stretch: 88%;
+    font-size: 0.82rem;
+    line-height: 1.3;
+    color: var(--ink-soft);
+  }
+  .leader {
+    display: none;
+  }
+
+  @media (min-width: 1240px) {
+    .exam {
+      height: 0;
+      margin: 0 !important;
+      position: relative;
+    }
+    .stamp {
+      position: absolute;
+      left: calc(100% + 2.75rem);
+      top: -2.15rem;
+      width: var(--margin-w);
+      display: flex;
+      clip-path: inset(0 100% 0 0);
+      transition: clip-path 700ms var(--ease-out);
+    }
+    .exam.is-seen .stamp,
+    :global(html:not(.js)) .stamp {
+      clip-path: inset(-1rem -3rem -1rem -3rem);
+    }
+    .leader {
+      display: block;
+      position: absolute;
+      right: calc(100% + 0.4rem);
+      top: -2px;
+      width: 2.35rem;
+      height: 2px;
+      background: repeating-linear-gradient(to right, var(--p2) 0 4px, transparent 4px 7px);
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .stamp {
+      transition: none !important;
+    }
+  }
+</style>

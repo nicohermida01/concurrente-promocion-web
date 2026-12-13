@@ -1,0 +1,212 @@
+---
+import { getCollection, render } from 'astro:content';
+import Base from '../../layouts/Base.astro';
+import Rail from '../../components/Rail.astro';
+import MareyChart from '../../components/MareyChart.astro';
+import { charts } from '../../data/charts';
+import { estaciones, pad, slugFor } from '../../data/estaciones';
+
+export async function getStaticPaths() {
+  const clases = await getCollection('clases');
+  return clases.map((entry) => ({ params: { slug: slugFor(entry.data.numero) }, props: { entry } }));
+}
+
+const { entry } = Astro.props;
+const { Content, headings } = await render(entry);
+const all = (await getCollection('clases')).map((c) => c.data.numero).sort((a, b) => a - b);
+const n = entry.data.numero;
+const chart = charts[n];
+const sections = headings.filter((h) => h.depth === 2).map((h) => ({ slug: h.slug, text: h.text }));
+const prev = all.includes(n - 1) ? n - 1 : null;
+const nextReady = all.includes(n + 1) ? n + 1 : null;
+const nextStation = estaciones.find((e) => e.numero === n + 1);
+---
+<Base title={`Clase ${pad(n)} · ${entry.data.titulo}`} description={entry.data.resumen}>
+  <div class="shell">
+    <Rail current={n} available={all} sections={sections} />
+
+    <main id="contenido">
+      <header class="masthead">
+        <div class="running-head frame-type">
+          <span>{entry.data.teoria}</span>
+          <span class="rh-sep" aria-hidden="true"></span>
+          <span>Estación {pad(n)} de 10</span>
+        </div>
+        {chart && (
+          <div class="chart" transition:name={`chart-${n}`}>
+            <MareyChart {...chart} />
+          </div>
+        )}
+        <div class="title-block">
+          <p class="station-num frame-type" aria-hidden="true" transition:name={`num-${n}`}>{pad(n)}</p>
+          <div>
+            <h1 class="frame-type" transition:name={`title-${n}`}>{entry.data.titulo}</h1>
+            <p class="summary">{entry.data.resumen}</p>
+          </div>
+        </div>
+      </header>
+
+      <article class="prose">
+        <Content />
+      </article>
+
+      <nav class="next" aria-label="Clases vecinas">
+        {prev ? (
+          <a class="nav-prev" href={`/clases/${slugFor(prev)}/`}>
+            <span class="nav-label">Estación anterior</span>
+            <span class="nav-title">{pad(prev)} · {estaciones[prev - 1].tema}</span>
+          </a>
+        ) : <span />}
+        {nextReady ? (
+          <a class="nav-next" href={`/clases/${slugFor(nextReady)}/`}>
+            <span class="nav-label">Próxima estación</span>
+            <span class="nav-title">{pad(nextReady)} · {estaciones[nextReady - 1].tema}</span>
+          </a>
+        ) : nextStation ? (
+          <div class="nav-next is-pending">
+            <span class="nav-label">Próxima estación, en preparación</span>
+            <span class="nav-title">{pad(nextStation.numero)} · {nextStation.tema}</span>
+          </div>
+        ) : null}
+      </nav>
+    </main>
+  </div>
+</Base>
+
+<style>
+  .shell {
+    display: grid;
+    grid-template-columns: var(--rail-w) minmax(0, 1fr);
+    min-height: 100vh;
+  }
+  main {
+    padding: 2.2rem clamp(1.2rem, 4vw, 3.5rem) 5rem;
+    min-width: 0;
+  }
+  .masthead {
+    max-width: calc(var(--measure) + var(--margin-w) + 3rem);
+  }
+  .running-head {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    font-size: 0.8rem;
+    font-weight: 700;
+    letter-spacing: 0.07em;
+    text-transform: uppercase;
+    color: var(--ink-soft);
+  }
+  .rh-sep {
+    flex: 1;
+    height: 1px;
+    background: var(--grid-strong);
+  }
+  .chart {
+    margin-top: 1.4rem;
+    padding: 1.2rem 0 0.4rem;
+    border-top: 2px solid var(--ink);
+  }
+  .title-block {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 0 1.4rem;
+    align-items: start;
+    margin-top: 2.6rem;
+    padding-top: 1.2rem;
+    border-top: 1px solid var(--grid-strong);
+  }
+  .station-num {
+    margin: 0;
+    font-size: clamp(4rem, 3rem + 4vw, 6rem);
+    line-height: 0.82;
+    font-weight: 850;
+    font-stretch: 62%;
+    color: var(--p2);
+    letter-spacing: -0.02em;
+  }
+  h1 {
+    margin: 0;
+    font-size: clamp(2rem, 1.4rem + 2.2vw, 3.2rem);
+    line-height: 1;
+    font-weight: 820;
+    font-stretch: 66%;
+    text-transform: uppercase;
+    text-wrap: balance;
+  }
+  .summary {
+    margin: 0.85rem 0 0;
+    max-width: 60ch;
+    color: var(--ink-soft);
+    font-size: 1.04rem;
+  }
+  .prose {
+    margin-top: 2.8rem;
+  }
+  .next {
+    max-width: var(--measure);
+    margin-top: 5rem;
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 1rem;
+    border-top: 3px solid var(--ink);
+    padding-top: 1rem;
+    font-family: var(--face-frame);
+  }
+  .next a,
+  .next .is-pending {
+    display: block;
+    text-decoration: none;
+    color: var(--ink);
+  }
+  .nav-next {
+    text-align: right;
+    grid-column: 2;
+  }
+  .nav-label {
+    display: block;
+    font-stretch: 72%;
+    font-weight: 800;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    font-size: 0.74rem;
+    color: var(--p2);
+  }
+  .is-pending .nav-label {
+    color: var(--ink-soft);
+  }
+  .nav-title {
+    display: block;
+    font-stretch: 80%;
+    font-weight: 700;
+    font-size: 1.1rem;
+    margin-top: 0.25rem;
+  }
+  .next a:hover .nav-title {
+    text-decoration: underline;
+    text-decoration-color: var(--p2);
+    text-underline-offset: 0.2em;
+  }
+  @media (max-width: 959px) {
+    .shell {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    main {
+      padding-top: 1.4rem;
+    }
+  }
+  @media (max-width: 560px) {
+    .title-block {
+      grid-template-columns: minmax(0, 1fr);
+    }
+    .station-num {
+      font-size: 3.4rem;
+      margin-bottom: 0.4rem;
+    }
+    .next {
+      grid-template-columns: 1fr;
+    }
+    .nav-next {
+      grid-column: 1;
+    }
+  }
+</style>

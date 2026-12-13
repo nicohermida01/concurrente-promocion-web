@@ -1,0 +1,552 @@
+---
+numero: 5
+titulo: Pasaje de mensajes asincrónico
+teoria: Teoría 5
+resumen: Memoria distribuida y canales. send que no bloquea y receive que sí. Filtros y redes de ordenación. Clientes y servidores como monitores activos. Continuidad conversacional. Pares que intercambian valores en estrella, anillo y totalmente conectada, más el árbol, con mensajes y tiempos. Cómo analizar dos programas por mensajes y granularidad.
+tomado: ["ago-22", "oct-22", "mar-23", "jun-23", "sep-23", "dic-24"]
+---
+import Exam from '../../components/Exam.astro';
+import Note from '../../components/Note.astro';
+import Practice from '../../components/Practice.astro';
+import Topologies from '../../components/Topologies.astro';
+
+**La idea de toda esta clase:** hasta ahora los procesos compartían memoria. Ahora **no comparten nada**: cada uno tiene su memoria y la única forma de interactuar es **mandarse mensajes**. Esta clase abre memoria distribuida y tiene dos de los ejercicios **más repetidos** de los finales:
+
+- **Calcular suma o promedio entre N procesos en distintas topologías** (oct-22, jun-23, sep-23). En sep-23 dijeron que tenerlo bien era **obligatorio para aprobar**.
+- **Analizar dos programas con EOS** por cantidad de mensajes y granularidad (ago-22, mar-23, jun-23, sep-23, dic-24).
+
+## Memoria distribuida
+
+**Arquitectura de memoria distribuida:** procesadores, cada uno con **su memoria local**, conectados por una **red**. No hay memoria común, así que se coordinan **intercambiando mensajes**.
+
+**Programa distribuido:** un programa concurrente cuyos procesos se comunican **por mensajes**. Se piensa para memoria distribuida, pero también puede correr sobre memoria compartida.
+
+**Los procesos solo comparten canales.** Eso cambia todo:
+
+- Las variables son **locales** a cada proceso: cada una tiene un único "cuidador".
+- La **exclusión mutua no necesita ningún mecanismo**: nadie más puede tocar tus variables.
+- Los procesos interactúan **comunicándose**, con primitivas de envío y recepción.
+
+**Las primitivas de pasaje de mensajes** son como **semáforos con datos**: además de sincronizar, transportan información.
+
+### Los cuatro mecanismos
+
+| Mecanismo | Clase |
+|---|---|
+| Pasaje de mensajes **asincrónico** (PMA) | Esta |
+| Pasaje de mensajes **sincrónico** (PMS) | Clase 6 |
+| **RPC** (llamado a procedimiento remoto) | Clase 7 |
+| **Rendezvous** | Clase 7 |
+
+**Cómo se relacionan:** los semáforos mejoran al busy waiting, y los monitores combinan exclusión mutua implícita con señalización explícita. El pasaje de mensajes **extiende a los semáforos con datos**. RPC y rendezvous **combinan la interfaz de procedures de los monitores con pasaje de mensajes implícito**.
+
+**Patrones de interacción:** cada mecanismo es más adecuado para alguno de estos.
+
+- **Productores y consumidores** (filtros o pipes).
+- **Clientes y servidores.**
+- **Pares que interactúan** (peers).
+
+## PMA: canales, send y receive
+
+**Canal en PMA:** una **cola de mensajes** enviados y todavía no recibidos.
+
+```text
+chan entrada(char);
+chan acceso_disco(int cilindro, int bloque, int cant, char* buffer);
+chan resultado[n](int);                   # arreglo de canales
+```
+
+- **`send ch(expr1, ..., exprN);`** agrega el mensaje **al final** de la cola y **no bloquea**: el emisor sigue de largo.
+- **`receive ch(var1, ..., varN);`** **bloquea** al receptor hasta que haya al menos un mensaje. Después **saca el primero** y lo guarda en sus variables locales. Los tipos tienen que coincidir con los del canal.
+
+**Analogía:** el correo. Dejás la carta en el buzón y te vas (`send` no espera). El destinatario, en cambio, **se queda esperando el cartero** (`receive` bloquea). No tiene que ir a mirar el buzón cada cinco minutos: **no hay polling**.
+
+### Propiedades de los canales
+
+- El acceso es **atómico** y respeta **orden FIFO**.
+- En teoría son **ilimitados**. En la práctica tienen un buffer.
+- Los mensajes **no se pierden ni se modifican**, y todo mensaje enviado en algún momento puede ser leído.
+
+**`empty(ch)`:** dice si el canal está vacío. Sirve cuando el proceso puede hacer algo útil mientras no le llega nada, pero **hay que usarlo con cuidado**:
+
+- Puede dar **false** y que, cuando vas a hacer el `receive`, **ya no haya mensajes**, porque otro receptor del mismo canal se lo llevó.
+- Puede dar **true** y que un instante después **llegue un mensaje**.
+
+### Tipos de canal según cómo se usan
+
+| Nombre | Emisores | Receptores |
+|---|---|---|
+| **Mailbox** | Cualquiera | Cualquiera |
+| **Input port** | Muchos | Uno solo |
+| **Link** | Uno solo | Uno solo |
+
+Los canales se declaran **globales** porque los pueden compartir varios procesos.
+
+### Ejemplo: armar líneas de texto
+
+```text
+chan entrada(char), salida(char[CantMax]);
+
+process Proceso_1 {                    # lee teclas
+  char a;
+  while (true) { leer_carácter(a);  send entrada(a); }
+}
+process Carac_a_Linea {                # junta caracteres hasta el ENTER
+  char linea[CantMax];  int i = 0;
+  while (true) {
+    receive entrada(linea[i]);
+    while (linea[i] <> CR and i < CantMax) { i = i + 1;  receive entrada(linea[i]); }
+    linea[i] = EOL;
+    send salida(linea);
+    i = 0;
+  }
+}
+process Proceso_2 {                    # imprime líneas
+  char res[CantMax];
+  while (true) { receive salida(res);  imprimir(res); }
+}
+```
+
+Los tres trabajan **en paralelo**, como una línea de montaje. Es el horario de la cabecera: cada línea es un mensaje, y los tramos planos son el tiempo que espera en la cola del canal.
+
+## Filtros y redes de ordenación
+
+**Filtro:** un proceso que **recibe** de uno o más canales de entrada y **envía** por uno o más canales de salida. Su salida depende **solo de su estado inicial y de lo que recibió**. Se pueden conectar como piezas, siempre que la salida de uno cumpla lo que el otro espera recibir.
+
+**Problema: ordenar N números.** Un filtro `Sort` recibe todos los números, los ordena y los manda. **¿Cómo sabe que ya recibió todos?** Hay tres formas:
+
+1. **Conoce N** de antemano.
+2. **N viene primero** por el canal.
+3. La lista termina con un **valor especial (centinela)**, por ejemplo `EOS` (End Of Stream).
+
+### Merge
+
+**Idea:** mezclar dos listas **ya ordenadas** en una sola ordenada. Se comparan los primeros de cada una y se manda el menor.
+
+```text
+chan in1(int), in2(int), out(int);
+
+process Merge {
+  int v1, v2;
+  receive in1(v1);  receive in2(v2);
+  while (v1 <> EOS and v2 <> EOS) {
+    if (v1 <= v2) { send out(v1);  receive in1(v1); }
+    else          { send out(v2);  receive in2(v2); }
+  }
+  if (v1 == EOS) while (v2 <> EOS) { send out(v2);  receive in2(v2); }
+  else           while (v1 <> EOS) { send out(v1);  receive in1(v1); }
+  send out(EOS);
+}
+```
+
+**Red de ordenación (merge network):** un **árbol de procesos Merge**. Las hojas reciben un número cada una, y cada nivel mezcla de a pares hasta que la raíz saca la lista completa ordenada.
+
+- Usa **n − 1 procesos** para n números.
+- El **ancho de la red es log₂ n** niveles.
+- Se puede armar con:
+  - **Static naming:** un arreglo global de canales, con el árbol "embebido" en el arreglo.
+  - **Dynamic naming:** los procesos reciben sus 3 canales como parámetro. Todos los Merge son idénticos, pero hace falta un coordinador que los conecte.
+
+## Clientes y servidores: monitores activos
+
+**Servidor:** un proceso que **atiende pedidos** de otros procesos, los clientes.
+
+**Dualidad monitores y pasaje de mensajes:** cada uno puede simular al otro. Un monitor es **pasivo** (un conjunto de procedures); con mensajes lo convertimos en un **proceso activo**, el servidor.
+
+### Una operación
+
+```text
+chan requerimiento(int idCliente, tipos de entrada);
+chan respuesta[n](tipos de resultado);
+
+process Servidor {
+  int idCliente;
+  variables permanentes;  inicialización;
+  while (true) {
+    receive requerimiento(idCliente, valores);
+    cuerpo de la operación;
+    send respuesta[idCliente](resultados);
+  }
+}
+process Cliente[i = 1 to n] {
+  send requerimiento(i, argumentos);
+  receive respuesta[i](resultados);
+}
+```
+
+**¿Por qué cada cliente tiene su propio canal de respuesta?** Si hubiera un único canal de respuestas, un cliente podría hacer `receive` y **llevarse la respuesta de otro**. Con `respuesta[i]`, cada uno recibe **solo la suya**. Por eso el cliente manda su `id` en el pedido: para que el servidor sepa **por cuál canal contestar**.
+
+### Varias operaciones
+
+El servidor recibe también **qué operación** se pide y hace un `if`/`case`:
+
+```text
+type clase_op = enum(op1, ..., opN);
+chan request(int idCliente, clase_op, tipo_arg);
+chan respuesta[n](tipo_result);
+
+process Servidor {
+  while (true) {
+    receive request(idCliente, oper, args);
+    if (oper == op1) { cuerpo de op1; }
+    ...
+    elsif (oper == opN) { cuerpo de opN; }
+    send respuesta[idCliente](resultados);
+  }
+}
+```
+
+### Con sincronización por condición
+
+**¿Y si un pedido no se puede atender todavía?** En un monitor haríamos `wait`. **El servidor no puede quedarse esperando**, porque entonces no recibiría el pedido que lo destrabaría. Lo que hace es **guardar el pedido** y **diferir la respuesta**.
+
+**Ejemplo: administrar unidades de un recurso** (impresoras, bloques de memoria).
+
+```text
+type clase_op = enum(adquirir, liberar);
+chan request(int idCliente, clase_op oper, int idUnidad);
+chan respuesta[n](int idUnidad);
+
+process Administrador_Recurso {
+  int disponible = MAXUNIDADES;
+  set unidades = valores iniciales;
+  queue pendientes;
+  while (true) {
+    receive request(idCliente, oper, idUnidad);
+    if (oper == adquirir) {
+      if (disponible > 0) {
+        disponible = disponible - 1;
+        remove(unidades, idUnidad);
+        send respuesta[idCliente](idUnidad);
+      }
+      else push(pendientes, idCliente);           # "wait": guardo el pedido
+    }
+    else {                                        # liberar
+      if (empty(pendientes)) {
+        disponible = disponible + 1;
+        insert(unidades, idUnidad);
+      }
+      else {                                      # "signal": atiendo un pendiente
+        pop(pendientes, idCliente);
+        send respuesta[idCliente](idUnidad);      # le paso la unidad directamente
+      }
+    }
+  }
+}
+process Cliente[i = 1 to n] {
+  int idUnidad;
+  send request(i, adquirir, 0);
+  receive respuesta[i](idUnidad);
+  usa la unidad;
+  send request(i, liberar, idUnidad);
+}
+```
+
+Fijate que el liberar **le pasa la unidad directamente** al pendiente. Es **passing the condition** con mensajes.
+
+### Tabla de la dualidad (la pueden pedir)
+
+| Monitores | Pasaje de mensajes |
+|---|---|
+| Variables permanentes | Variables locales del servidor |
+| Identificadores de procedures | Canal `request` y tipo de operación |
+| Llamado a un procedure | `send request(); receive respuesta` |
+| Entrada al monitor | `receive request()` |
+| Retorno del procedure | `send respuesta()` |
+| `wait` | Guardar el pedido pendiente |
+| `signal` | Recuperar y atender un pedido pendiente |
+| Cuerpos de los procedures | Ramas del `case` según la operación |
+
+**¿Cuál es más eficiente?** Depende de la arquitectura. Con **memoria compartida**, los monitores, porque llamar un procedure es barato. Con arquitecturas **distribuidas**, el pasaje de mensajes.
+
+### Otra forma: alternativa múltiple con `empty`
+
+En lugar de un único canal con el tipo de operación, **un canal por operación**, y el servidor elige con un `if` guardado:
+
+```text
+chan pedido(int idCliente);
+chan liberar(int idUnidad);
+chan respuesta[n](int idUnidad);
+
+process Administrador_Recurso {
+  int disponible = MAXUNIDADES;  set unidades = valores iniciales;
+  while (true) {
+    if (not empty(pedido) and disponible > 0) →
+          receive pedido(idCliente);
+          disponible = disponible - 1;
+          remove(unidades, idUnidad);
+          send respuesta[idCliente](idUnidad);
+    □ (not empty(liberar)) →
+          receive liberar(idUnidad);
+          disponible = disponible + 1;
+          insert(unidades, idUnidad);
+    fi
+  }
+}
+```
+
+- **Ventaja:** el servidor **solo toma un pedido cuando lo puede satisfacer**, así que **no necesita la cola de pendientes**. El código queda más simple y cada operación tiene su canal.
+- **Desventaja:** si las dos guardas son falsas, el `if` no hace nada y el `while` vuelve a preguntar. **Es busy waiting.** Además, `empty` tiene los problemas que vimos.
+
+## Continuidad conversacional
+
+**El problema:** A alumnos le hacen consultas a D docentes. El alumno espera que **cualquier** docente libre lo atienda y, desde ahí, le hace **todas sus consultas a ese mismo docente** hasta que no le queden dudas.
+
+**Continuidad conversacional:** el cliente no hace un pedido suelto. Mantiene una **conversación** con un servidor puntual, desde que lo atiende hasta la última consulta.
+
+```text
+chan atencion(int);                 # global: cualquier docente libre lo atiende
+chan consulta[D](string);           # cada docente recibe por el suyo
+chan rta_atencion[A](int);          # cada alumno recibe por el suyo
+chan respuesta[A](string);
+
+process Alumno[a = 1 to A] {
+  int idDocente;  string preg, res;
+  send atencion(a);
+  receive rta_atencion[a](idDocente);              # ya sé quién me atiende
+  while (tenga consultas) {
+    send consulta[idDocente](preg);
+    receive respuesta[a](res);
+  }
+  send consulta[idDocente]('FIN');
+}
+
+process Docente[d = 1 to D] {
+  string preg, res;  int idAlumno;  bool seguir;
+  while (true) {
+    receive atencion(idAlumno);
+    send rta_atencion[idAlumno](d);                # le digo quién soy
+    seguir = true;
+    while (seguir) {
+      receive consulta[d](preg);
+      if (preg == 'FIN') seguir = false;
+      else { res = resolver(preg);  send respuesta[idAlumno](res); }
+    }
+  }
+}
+```
+
+**Las preguntas de la teoría:**
+
+- **¿Por qué el pedido de atención va por un canal global y la respuesta por uno propio?**
+  - El pedido es **global** para que lo tome **cualquier docente libre**: no importa cuál.
+  - La respuesta va por el canal **del alumno** para que le llegue **a él** y no a otro alumno que también espera.
+  - El docente le manda **su id** para que, desde ahí, la conversación siga **con ese docente**.
+- **Si cada canal solo pudiera tener un receptor**, `atencion` no podría ser compartido por los D docentes. Hace falta un **proceso intermedio (despachador)**: recibe los pedidos de atención y se los reparte a los docentes libres.
+
+## Pares que interactúan: intercambio de valores
+
+**El problema:** cada uno de N procesos tiene un valor local `v`. Al final, **todos** tienen que conocer el **mínimo y el máximo** de todos los valores.
+
+### Centralizada (estrella)
+
+Todos le mandan su valor a `P[0]`. `P[0]` calcula y les devuelve el resultado a todos.
+
+```text
+chan valores(int), resultados[n-1](int minimo, int maximo);
+
+process P[0] {
+  int v, nuevo, minimo = v, maximo = v;
+  for [i = 1 to n-1] {
+    receive valores(nuevo);
+    if (nuevo < minimo) minimo = nuevo;
+    if (nuevo > maximo) maximo = nuevo;
+  }
+  for [i = 1 to n-1] send resultados[i-1](minimo, maximo);
+}
+process P[i = 1 to n-1] {
+  int v, minimo, maximo;
+  send valores(v);
+  receive resultados[i-1](minimo, maximo);
+}
+```
+
+- **Mensajes: 2(N − 1).** Son N − 1 de ida y N − 1 de vuelta.
+- **¿Se puede usar un único canal de resultados? Sí.** Todos los resultados son **iguales** (el mismo mínimo y máximo) y cada proceso hace **un solo** `receive`, así que no importa cuál mensaje se lleve cada uno.
+
+### Simétrica (totalmente conectada)
+
+Hay un canal **entre cada par**. Cada proceso le manda su valor a **todos los demás** y recibe los N − 1 valores que le faltan. **Todos ejecutan el mismo código** (SPMD: mismo programa, datos distintos).
+
+```text
+chan valores[n](int);
+
+process P[i = 0 to n-1] {
+  int v, nuevo, minimo = v, maximo = v;
+  for [k = 0 to n-1 st k <> i] send valores[k](v);
+  for [k = 0 to n-1 st k <> i] {
+    receive valores[i](nuevo);
+    if (nuevo < minimo) minimo = nuevo;
+    if (nuevo > maximo) maximo = nuevo;
+  }
+}
+```
+
+- **Mensajes: N(N − 1).** Si hubiera una primitiva de **broadcast**, serían **N**.
+- **¿Se puede usar un único canal? No.** Con un solo canal compartido, un proceso podría **recibir su propio valor** o llevarse un valor que otro necesitaba. Cada proceso tiene que recibir **exactamente los N − 1 valores de los otros**.
+
+### Anillo circular
+
+`P[i]` recibe de `P[i−1]` y le manda a `P[i+1]`, y `P[n−1]` le manda a `P[0]`. Hay **dos vueltas**:
+
+1. **Primera vuelta:** cada uno compara con lo que le llegó y pasa el mínimo y el máximo parciales.
+2. **Segunda vuelta:** circula el mínimo y el máximo **globales** para que todos los conozcan.
+
+```text
+chan valores[n](int minimo, int maximo);
+
+process P[0] {                            # arranca y cierra
+  int v, minimo = v, maximo = v;
+  send valores[1](minimo, maximo);
+  receive valores[0](minimo, maximo);     # vuelve el global
+  send valores[1](minimo, maximo);        # segunda vuelta
+}
+process P[i = 1 to n-1] {
+  int v, minimo, maximo;
+  receive valores[i](minimo, maximo);
+  if (v < minimo) minimo = v;
+  if (v > maximo) maximo = v;
+  send valores[(i+1) mod n](minimo, maximo);
+  receive valores[i](minimo, maximo);
+  if (i < n-1) send valores[i+1](minimo, maximo);
+}
+```
+
+- **Mensajes: 2N − 1.**
+- **¿Por qué tarda mucho más que la centralizada, si las dos son lineales?** Por el **patrón de comunicación**.
+  - En la centralizada, los N − 1 mensajes al coordinador salen **casi al mismo tiempo**, en paralelo.
+  - En el anillo, cada proceso tiene que **esperar al anterior**: los mensajes circulan **de a uno**, dos vueltas completas. Es una solución **inherentemente secuencial**.
+
+### Comparación (la conclusión de la teoría)
+
+- **Simétrica:** el código más **corto y simple**, pero usa la **mayor cantidad de mensajes**. Se pueden transmitir en paralelo si la red lo soporta, aunque el overhead de comunicación limita el speedup.
+- **Centralizada y anillo:** las dos usan una cantidad **lineal** de mensajes, pero la centralizada es mucho más rápida por el paralelismo de los envíos.
+
+## Suma o promedio en las cuatro topologías
+
+<Exam when={["oct-22", "jun-23", "sep-23"]} label="En sep-23, obligatorio para aprobar" />
+
+**El enunciado de los finales:** N procesos tienen un valor cada uno, hay que calcular la **suma o el promedio**, y al final **todos** lo tienen que conocer. Te piden:
+
+1. Describir las soluciones en **estrella, anillo, totalmente conectada y árbol**.
+2. Implementar al menos dos.
+3. Calcular **mensajes y tiempo** e instanciarlos para **N = 4, 8, 16, 32 y 64**.
+
+**Es el mismo problema que el mínimo y máximo:** cambiás "comparar" por "sumar" y, para el promedio, al final dividís por N. Los programas de arriba te sirven casi tal cual.
+
+**El árbol no está en la Teoría 5**, pero lo piden. La idea:
+
+1. **Fase de subida (reducción):** cada hoja le manda su valor a su padre. Cada nodo interno suma lo de sus hijos con lo suyo y lo pasa hacia arriba. La raíz termina con el total.
+2. **Fase de bajada (difusión):** la raíz manda el resultado a sus hijos, y cada uno lo reenvía a los suyos.
+
+<Topologies />
+
+### Mensajes y tiempo
+
+**Supuesto, como dice la nota del enunciado:** cada operación (un `send`, un `receive` o una suma) tarda **1 unidad de tiempo**. Contamos los pasos de comunicación del **camino más largo**, y los que pueden ir en paralelo cuentan una sola vez.
+
+| Topología | Mensajes | Tiempo | Por qué |
+|---|---|---|---|
+| **Estrella** | 2(N − 1) | ≈ 2(N − 1) | El centro recibe N − 1 mensajes **de a uno** y después manda N − 1 de a uno |
+| **Anillo** | 2N − 1 | ≈ 2N − 1 | Dos vueltas, y cada paso espera al anterior |
+| **Totalmente conectada** | N(N − 1) | ≈ 2(N − 1) | Cada proceso manda N − 1 y recibe N − 1, **todos en paralelo** |
+| **Árbol (binario)** | 2(N − 1) | ≈ 2·log₂ N | log₂ N niveles para subir y log₂ N para bajar; cada nivel en paralelo |
+
+**Instanciado:**
+
+| N | Estrella (msj / t) | Anillo (msj / t) | Totalmente conectada (msj / t) | Árbol (msj / t) |
+|---|---|---|---|---|
+| 4 | 6 / 6 | 7 / 7 | 12 / 6 | 6 / 4 |
+| 8 | 14 / 14 | 15 / 15 | 56 / 14 | 14 / 6 |
+| 16 | 30 / 30 | 31 / 31 | 240 / 30 | 30 / 8 |
+| 32 | 62 / 62 | 63 / 63 | 992 / 62 | 62 / 10 |
+| 64 | 126 / 126 | 127 / 127 | 4032 / 126 | 126 / 12 |
+
+**El análisis que tenés que escribir:**
+
+- **Estrella:** pocos mensajes, pero el **coordinador es un cuello de botella**: recibe y manda todo en secuencia. Con broadcast, la vuelta sería un solo mensaje.
+- **Anillo:** mensajes lineales, pero es **la más lenta**, porque todo es secuencial. Crece igual que la estrella, sin el paralelismo de la ida.
+- **Totalmente conectada:** la **más simple de programar** y simétrica, pero los mensajes crecen **cuadráticamente**: con N = 64 son 4032. Solo conviene si la red transmite muchos mensajes en paralelo, o si hay broadcast (entonces son N).
+- **Árbol:** los **mismos mensajes que la estrella**, pero el tiempo crece **logarítmicamente**. Con N = 64 son 12 pasos contra 126. **Es la que mejor escala.**
+
+<Note kind="warn">
+Las fórmulas de tiempo dependen del modelo que declares. Lo importante es **escribir el supuesto** (cada operación vale 1, qué cosas pasan en paralelo) y ser coherente con él. Si contás también las sumas, el árbol pasa a ser alrededor de 3·log₂ N, pero sigue siendo logarítmico. Lo vamos a repasar en la Clase 8 con los paradigmas.
+</Note>
+
+## Analizar dos programas: mensajes y granularidad
+
+<Exam when={["ago-22", "mar-23", "jun-23", "sep-23", "dic-24"]} label="Dos programas con EOS" />
+
+**El formato de la pregunta:** te dan dos programas PMA parecidos, donde **EOS** marca el fin de la secuencia, y te piden:
+
+1. Qué hacen.
+2. Cuántos mensajes mandan.
+3. Qué granularidad tiene cada uno.
+4. Cuál anda mejor en una arquitectura de **grano grueso**.
+
+Un ejemplo con la forma de lo que tomaron en ago-22: sumar todos los elementos de una matriz n × n.
+
+**Programa A:** un mensaje por elemento.
+
+```text
+chan canal(int);
+process Productor {
+  for [i = 1 to n] for [j = 1 to n] send canal(m[i,j]);
+  send canal(EOS);
+}
+process Sumador {
+  int total = 0, v;
+  receive canal(v);
+  while (v <> EOS) { total = total + v;  receive canal(v); }
+}
+```
+
+**Programa B:** un mensaje por fila.
+
+```text
+chan canal(int);
+process Productor {
+  for [i = 1 to n] {
+    int parcial = 0;
+    for [j = 1 to n] parcial = parcial + m[i,j];
+    send canal(parcial);
+  }
+  send canal(EOS);
+}
+process Sumador {                       # igual que en A
+  int total = 0, v;
+  receive canal(v);
+  while (v <> EOS) { total = total + v;  receive canal(v); }
+}
+```
+
+**Cómo se analiza:**
+
+| | Programa A | Programa B |
+|---|---|---|
+| ¿Qué hace? | Suma todos los elementos de la matriz | Lo mismo, pero el productor suma cada fila primero |
+| Mensajes | **n² + 1** (uno por elemento, más EOS) | **n + 1** (uno por fila, más EOS) |
+| Cómputo por mensaje | 1 suma en el sumador | n sumas en el productor por cada mensaje |
+| Granularidad | **Fina**: mucha comunicación, poco cómputo | **Gruesa**: mucho cómputo por mensaje |
+
+**¿Cuál anda mejor en grano grueso?** **El B.** En una arquitectura de grano grueso (un cluster, procesadores en una red), **comunicar es caro** comparado con calcular. A paga el costo de un mensaje **por cada número**, y el tiempo se va en overhead de comunicación. B reparte el trabajo de forma que cada mensaje lleva mucho cómputo.
+
+**Y el matiz, que suma:** en una arquitectura de **grano fino**, donde comunicar es barato, A permite que el sumador empiece a trabajar enseguida y quede ocupado en paralelo con el productor. B tiene más trabajo concentrado en el productor.
+
+<Note kind="key">
+Granularidad = relación entre **cómputo y comunicación**. Para decidir, contá los mensajes de cada programa, mirá cuánto se calcula entre mensaje y mensaje, y emparejalo con la arquitectura: **grano grueso → pocos mensajes con mucho cómputo**.
+</Note>
+
+## Resumen en una línea cada uno
+
+- **Memoria distribuida:** no hay nada compartido salvo los canales, así que la exclusión mutua sale gratis.
+- **PMA:** `send` no bloquea, `receive` bloquea, y los canales son colas FIFO ilimitadas.
+- **Mailbox, input port, link:** muchos a muchos, muchos a uno, uno a uno.
+- **Filtro:** su salida depende de lo que recibió. El fin se marca con N o con un centinela EOS.
+- **Merge network:** n − 1 procesos y log₂ n niveles.
+- **Servidor:** es un monitor activo. Cada cliente tiene su canal de respuesta. El `wait` se reemplaza por guardar el pedido.
+- **Continuidad conversacional:** el pedido va por un canal global y la conversación sigue por canales propios.
+- **Topologías:** estrella 2(N−1), anillo 2N−1, totalmente conectada N(N−1), árbol 2(N−1) en tiempo logarítmico.
+- **Dos programas:** se cuentan los mensajes y se mira el cómputo por mensaje. Para grano grueso, pocos mensajes.
+
+<Practice question="Suponé N procesos con un valor cada uno que tienen que conocer el promedio. Implementá la solución en árbol con PMA (fases de subida y bajada) y calculá mensajes y tiempo para N = 16, justificando el supuesto de tiempo que usás." />

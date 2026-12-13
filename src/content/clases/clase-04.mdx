@@ -1,0 +1,512 @@
+---
+numero: 4
+titulo: Monitores
+teoria: Teoría 4
+resumen: Qué es un monitor y qué resuelve respecto de los semáforos. Variables condición, wait y signal. Signal and continue vs. signal and wait. Por qué el wait va en un while. Passing the condition, wait con prioridad y condiciones privadas. Buffer limitado, lectores y escritores, reloj lógico, peluquero dormilón y scheduling de disco.
+tomado: []
+---
+import Note from '../../components/Note.astro';
+import Practice from '../../components/Practice.astro';
+import MonitorQueues from '../../components/MonitorQueues.astro';
+
+**La idea de toda esta clase:** los semáforos funcionan, pero el código de sincronización queda **desparramado** entre todos los procesos. El **monitor** junta en un solo lugar el recurso compartido y todo lo que hace falta para usarlo bien.
+
+En la recopilación de promos no aparece una pregunta directa de monitores, pero **sí la usan como base**. Por ejemplo: "¿cómo se puede simular un monitor usando Pthreads?" (1.er sem. 2024), que vemos en la Clase 9. Lo que entiendas acá lo vas a usar ahí.
+
+## Por qué hace falta algo más que semáforos
+
+Con semáforos:
+
+- Las variables compartidas son **globales** a todos los procesos.
+- Los `P` y `V` que controlan el acceso quedan **dispersos por todo el código**. Si un proceso se olvida un `V`, se traba todo.
+- Cada vez que agregás un proceso, tenés que **volver a verificar** que use bien las variables compartidas.
+- Exclusión mutua y sincronización por condición son conceptos distintos, pero **se programan igual** (con `P` y `V`), así que cuesta distinguir qué hace cada uno.
+
+**Analogía:** los semáforos son como una oficina donde cada empleado tiene que acordarse de cerrar con llave el archivo al usarlo. Basta que uno se olvide para que se arme lío. El monitor es poner un **empleado de ventanilla**: nadie toca el archivo, todos le piden a él, y él atiende **de a uno por vez**.
+
+## Qué es un monitor
+
+**Concepto:** un **módulo** que encapsula un recurso compartido:
+
+- **Variables permanentes:** representan el estado del recurso.
+- **Procedures:** son las operaciones sobre el recurso, y **la única forma** de tocarlo.
+
+Es un **tipo abstracto de datos**, con una diferencia: lo usan **procesos concurrentes**.
+
+**Las dos ideas clave:**
+
+| Sincronización | En un monitor es… | Cómo |
+|---|---|---|
+| **Exclusión mutua** | **Implícita** | Dos procedures del mismo monitor **nunca ejecutan a la vez**. La garantiza el monitor, vos no escribís nada |
+| **Por condición** | **Explícita** | La programás vos, con **variables condición** |
+
+**Procesos activos, monitores pasivos:** los procesos ejecutan, y el monitor solo "existe" cuando alguien llama a uno de sus procedures. Dos procesos interactúan **llamando procedures del mismo monitor**.
+
+**Ventajas:**
+
+- El proceso que llama un procedure **no necesita saber cómo está implementado**.
+- El que programa el monitor **no necesita saber dónde ni cómo se usan** sus procedures.
+
+### Notación
+
+```text
+monitor NombreMonitor {
+  declaraciones de variables permanentes;
+  código de inicialización;
+
+  procedure op1(parámetros) { cuerpo de op1 }
+  ...
+  procedure opN(parámetros) { cuerpo de opN }
+}
+```
+
+- Desde afuera solo se ven **los nombres de los procedures**: `NombreMonitor.op1(argumentos)`.
+- Un procedure solo puede usar **las variables permanentes, sus variables locales y sus parámetros**.
+- El programador del monitor **no puede saber de antemano en qué orden** lo van a llamar.
+
+### Ejemplo: solo exclusión mutua
+
+5 empleados fabrican productos y un coordinador consulta cada tanto cuántos se hicieron en total.
+
+```text
+monitor TOTAL {
+  int cant = 0;
+  procedure incrementar()          { cant = cant + 1; }
+  procedure verificar(R: out int)  { R = cant; }
+}
+
+process empleado[id: 0..4] {
+  while (true) { ...; TOTAL.incrementar(); ... }
+}
+process coordinador {
+  int c;
+  while (true) { ...; TOTAL.verificar(c); ... }
+}
+```
+
+No hay ni un `P` ni un `V`, y `cant = cant + 1` **nunca** se pisa: como dos procedures no pueden ejecutar a la vez, la exclusión mutua es automática.
+
+### Ejemplo: cuando hace falta esperar
+
+Ahora A le pasa valores a B, uno por vez. Sin herramientas para esperar, lo único que podemos hacer es devolver si se pudo o no y **reintentar**:
+
+```text
+monitor Buffer {
+  int dato;  bool hayDato = false;
+  procedure Enviar(D: in int; Ok: out bool) {
+    Ok = not hayDato;
+    if (Ok) { dato = D;  hayDato = true; }
+  }
+  procedure Recibir(R: out int; Ok: out bool) {
+    Ok = hayDato;
+    if (Ok) { R = dato;  hayDato = false; }
+  }
+}
+
+process A { ...  ok = false;  while (not ok) Buffer.Enviar(aux, ok);  ... }
+process B { ...  ok = false;  while (not ok) Buffer.Recibir(aux, ok); ... }
+```
+
+**¡Volvimos al busy waiting!** A y B se quedan llamando al monitor una y otra vez. Para esperar sin gastar CPU necesitamos las **variables condición**.
+
+## Variables condición
+
+**Concepto:** una variable condición (`cond cv;`) es **una cola de procesos dormidos** esperando que algo pase. No tiene valor: no podés preguntar "¿cuánto vale?". Solo se usa con estas operaciones:
+
+- **`wait(cv)`**: el proceso **se duerme al final de la cola** de `cv` y **libera el monitor** para que entre otro.
+- **`signal(cv)`**: **despierta al primero** de la cola, si hay alguno, y lo saca de ella. El despertado no ejecuta enseguida: **tiene que volver a conseguir el monitor**.
+- **`signal_all(cv)`**: despierta **a todos** los de la cola.
+
+**Lo crucial del `wait`:** libera el monitor. Si un proceso se durmiera con el monitor tomado, nadie podría entrar a cambiar la condición que espera, y sería deadlock.
+
+<Note kind="warn">
+Hay operaciones que existen en la teoría pero **no se usan en la práctica**: `empty(cv)` (¿la cola está vacía?), `wait(cv, rank)` (dormirse ordenado por prioridad) y `minrank(cv)` (el menor rank que espera). En los ejercicios no las podés usar.
+</Note>
+
+### Signal and continue vs. signal and wait
+
+Un proceso respecto de un monitor puede estar en **tres lugares**:
+
+1. **Cola de entrada:** quiere entrar y espera que el monitor se libere.
+2. **Cola de una variable condición:** hizo `wait` y está dormido.
+3. **Ejecutando en el monitor:** como máximo uno.
+
+La pregunta es: **cuando el proceso en (3) hace `signal`, ¿quién sigue ejecutando?** Hay dos disciplinas:
+
+<MonitorQueues />
+
+- **Signal and continue (la de la materia):** el que hizo `signal` **sigue ejecutando**. El despertado pasa de la cola de la condición a **competir** por el monitor, y cuando lo consigue continúa en la instrucción siguiente al `wait`.
+- **Signal and wait:** el despertado **entra enseguida** al monitor, y el que hizo `signal` **sale a competir** para volver a entrar.
+
+**Analogía:** estás en la ventanilla y le avisás a alguien de la sala de espera que su trámite está listo.
+
+- En *signal and continue* terminás lo tuyo. Él se suma a la fila de la ventanilla y, cuando le toque, sigue.
+- En *signal and wait* le cedés tu lugar en la ventanilla en ese momento y vos vas a hacer la fila.
+
+### wait/signal vs. P/V
+
+Te lo pueden preguntar, y es fácil confundirlos:
+
+| | `wait` / `signal` | `P` / `V` |
+|---|---|---|
+| ¿Siempre se duerme? | `wait` **siempre** duerme al proceso | `P` solo duerme **si el semáforo vale 0** |
+| ¿Tiene memoria? | `signal` sin nadie esperando **no tiene efecto**, el aviso se pierde | `V` **incrementa** el semáforo, así que el aviso queda guardado para el próximo `P` |
+| ¿Orden? | `signal` despierta **al primero** de la cola (FIFO) | `V` no sigue **ningún orden** al despertar |
+
+### El buffer, ahora bien hecho
+
+```text
+monitor Buffer {
+  int dato;  bool hayDato = false;
+  cond P, C;                              # P: productor espera, C: consumidor espera
+
+  procedure Enviar(D: in int) {
+    if (hayDato) wait(P);
+    dato = D;  hayDato = true;
+    signal(C);
+  }
+  procedure Recibir(R: out int) {
+    if (not hayDato) wait(C);
+    R = dato;  hayDato = false;
+    signal(P);
+  }
+}
+```
+
+Este `if` funciona porque hay **un solo A y un solo B**. Con varios productores o consumidores hace falta un `while`. Por qué, lo vemos a continuación.
+
+## ¿`if` o `while` antes del `wait`?
+
+**Este es el concepto más importante de la clase.** Con **signal and continue**, entre que te despiertan y que volvés a ejecutar **pasa tiempo**: volvés a la cola de entrada, y en el medio **otro proceso puede entrar y cambiar el estado**. Cuando por fin seguís, la condición por la que te despertaron **puede ya no ser cierta**.
+
+**Ejemplo: simular un semáforo con un monitor.**
+
+```text
+monitor Semaforo {                     # versión MAL
+  int s = 1;  cond pos;
+  procedure P() { if (s == 0) wait(pos);  s = s - 1; }
+  procedure V() { s = s + 1;  signal(pos); }
+}
+```
+
+Una historia que lo rompe, con `s = 0` y A dormido en `pos`:
+
+1. B llama a `V`: `s = 1` y `signal(pos)`. A se despierta y **va a la cola de entrada**.
+2. Antes de que A vuelva a entrar, **entra C** y llama a `P`. Ve `s = 1`, no espera, y hace `s = 0`.
+3. Recién ahora entra A. Sigue después del `wait`, **no vuelve a chequear**, y hace `s = s - 1`.
+4. **`s = −1`.** Un semáforo nunca puede ser negativo: la solución está mal.
+
+**El arreglo es cambiar `if` por `while`:**
+
+```text
+procedure P() { while (s == 0) wait(pos);  s = s - 1; }
+```
+
+Al despertar, **vuelve a chequear**. Si otro le ganó, se vuelve a dormir.
+
+<Note kind="key">
+Con **signal and continue**, el `signal` es una **pista** ("algo cambió, fijate"), no una garantía. Por eso la regla general es **`while (no se cumple) wait(cv);`**. Solo podés usar `if` cuando estás seguro de que nadie puede cambiar la condición entre el `signal` y tu vuelta, como en el buffer con un solo A y un solo B.
+</Note>
+
+**¿Y qué diferencia queda con un semáforo de verdad?** Con este monitor, quien pasa el `P` no es necesariamente el que llegó primero, porque cualquiera que entre al monitor puede ganarle al despertado.
+
+## Técnicas de sincronización
+
+### Passing the condition
+
+**Pregunta de la teoría:** ¿y si queremos que los procesos pasen el `P` **en el orden en que llegaron**?
+
+**Idea:** el que hace `V` **no incrementa `s`** si hay alguien esperando. Le **pasa la condición directamente** al despertado, como en passing the baton de la Clase 3. Así nadie se puede colar: el recurso nunca queda libre "a la vista" de un tercero.
+
+```text
+monitor Semaforo {
+  int s = 1, espera = 0;  cond pos;
+
+  procedure P() {
+    if (s == 0) { espera++;  wait(pos); }    # cuando me despiertan, el recurso ya es mío
+    else s = s - 1;
+  }
+  procedure V() {
+    if (espera == 0) s = s + 1;              # nadie espera: lo libero
+    else { espera--;  signal(pos); }         # alguien espera: se lo paso a él
+  }
+}
+```
+
+**Fijate que acá el `if` sí está bien.** El despertado no necesita volver a chequear, porque `s` nunca se incrementó: el recurso se le entregó a él directamente. Y como no podemos usar `empty(pos)`, llevamos la cuenta de los que esperan en `espera`.
+
+### Alocación SJN: wait con prioridad o condiciones privadas
+
+Es el SJN de la Clase 3, pero con monitores.
+
+**Con `wait` con prioridad** (teoría, **no se usa en la práctica**):
+
+```text
+monitor Shortest_Job_Next {
+  bool libre = true;  cond turno;
+  procedure request(int tiempo) {
+    if (libre) libre = false;
+    else wait(turno, tiempo);            # la cola se ordena por tiempo
+  }
+  procedure release() {
+    if (empty(turno)) libre = true;
+    else signal(turno);                   # despierta al de menor tiempo
+  }
+}
+```
+
+El `wait` no va en un `while` porque **la decisión la toma el que libera**: le pasa el recurso directamente al de menor tiempo, que es passing the condition.
+
+**Con variables condición privadas** (lo que **sí** se usa): cada proceso tiene **su propia** variable condición, y el orden lo maneja una cola ordenada explícita.
+
+```text
+monitor Shortest_Job_Next {
+  bool libre = true;
+  cond turno[N];                         # una por proceso: privadas
+  cola espera;                           # ordenada por tiempo
+
+  procedure request(int id, int tiempo) {
+    if (libre) libre = false;
+    else { insertar_ordenado(espera, id, tiempo);  wait(turno[id]); }
+  }
+  procedure release() {
+    if (empty(espera)) libre = true;     # empty de la COLA, no de la cond
+    else { sacar(espera, id);  signal(turno[id]); }
+  }
+}
+```
+
+**Ojo con el detalle:** acá `empty(espera)` está permitido porque `espera` es **una cola común** (una estructura de datos), no una variable condición.
+
+### Buffer limitado
+
+```text
+monitor Buffer_Limitado {
+  typeT buf[n];
+  int ocupado = 0, libre = 0, cantidad = 0;
+  cond not_lleno, not_vacio;
+
+  procedure depositar(typeT datos) {
+    while (cantidad == n) wait(not_lleno);
+    buf[libre] = datos;  libre = (libre + 1) mod n;  cantidad++;
+    signal(not_vacio);
+  }
+  procedure retirar(typeT &resultado) {
+    while (cantidad == 0) wait(not_vacio);
+    resultado = buf[ocupado];  ocupado = (ocupado + 1) mod n;  cantidad--;
+    signal(not_lleno);
+  }
+}
+```
+
+Comparalo con la Clase 3: **no hay mutex**. La exclusión mutua entre productores, y entre consumidores, la da el monitor gratis.
+
+### Lectores y escritores
+
+**Importante:** el monitor **no contiene la base de datos**. Si la tuviera adentro, solo podría leer uno a la vez y perderíamos la concurrencia entre lectores. El monitor **arbitra el acceso**: los procesos le avisan cuándo quieren entrar y cuándo terminaron. Por eso tiene 4 procedures.
+
+**Con broadcast (`signal_all`):**
+
+```text
+monitor Controlador_RW {
+  int nr = 0, nw = 0;
+  cond ok_leer, ok_escribir;
+
+  procedure pedido_leer()    { while (nw > 0) wait(ok_leer);  nr = nr + 1; }
+  procedure libera_leer()    { nr = nr - 1;  if (nr == 0) signal(ok_escribir); }
+  procedure pedido_escribir(){ while (nr > 0 or nw > 0) wait(ok_escribir);  nw = nw + 1; }
+  procedure libera_escribir(){ nw = nw - 1;  signal(ok_escribir);  signal_all(ok_leer); }
+}
+```
+
+Uso: `pedido_leer(); lee la BD; libera_leer();`.
+
+Cuando sale un escritor, despierta **a un escritor y a todos los lectores**, y que compitan. Funciona porque **todos tienen `while`**: el que pierde vuelve a dormirse.
+
+**Con passing the condition:** el que libera **decide a quién le toca** y actualiza los contadores **por el despertado**, así nadie se cuela.
+
+```text
+monitor Controlador_RW {
+  int nr = 0, nw = 0, dr = 0, dw = 0;
+  cond ok_leer, ok_escribir;
+
+  procedure pedido_leer() {
+    if (nw > 0) { dr = dr + 1;  wait(ok_leer); }
+    else nr = nr + 1;
+  }
+  procedure libera_leer() {
+    nr = nr - 1;
+    if (nr == 0 and dw > 0) { dw = dw - 1;  signal(ok_escribir);  nw = nw + 1; }
+  }
+  procedure pedido_escribir() {
+    if (nr > 0 or nw > 0) { dw = dw + 1;  wait(ok_escribir); }
+    else nw = nw + 1;
+  }
+  procedure libera_escribir() {
+    if (dw > 0) { dw = dw - 1;  signal(ok_escribir); }        # el escritor sigue "adentro": nw no cambia
+    else {
+      nw = nw - 1;
+      if (dr > 0) { nr = dr;  dr = 0;  signal_all(ok_leer); } # entran todos los lectores juntos
+    }
+  }
+}
+```
+
+**Lo que te pueden pedir que expliques:**
+
+- El que despierta **ya contó al despertado** (`nw = nw + 1` o `nr = dr`), así que el despertado **no toca los contadores** al volver.
+- Por eso los `wait` van con `if`: el recurso ya es suyo.
+- Cuando un escritor le pasa el turno a otro escritor, `nw` **queda en 1**: el turno pasa de mano en mano sin quedar libre en el medio.
+
+### Covering conditions: el reloj lógico
+
+**El problema:** un monitor `Timer` con dos operaciones:
+
+- `demorar(intervalo)`: el proceso duerme durante `intervalo` ticks.
+- `tick()`: la llama periódicamente un proceso del reloj de hardware y avanza la hora.
+
+```text
+monitor Timer {
+  int hora_actual = 0;  cond chequear;
+
+  procedure demorar(int intervalo) {
+    int hora_de_despertar = hora_actual + intervalo;
+    while (hora_de_despertar > hora_actual) wait(chequear);
+  }
+  procedure tick() {
+    hora_actual = hora_actual + 1;
+    signal_all(chequear);
+  }
+}
+```
+
+**Covering condition:** una sola variable condición "cubre" a **todos** los procesos aunque cada uno espere algo distinto (su propia hora). En cada `tick` se despierta **a todos** y cada uno vuelve a chequear su `while`.
+
+**Es correcto pero ineficiente:** en cada tick se despiertan todos, aunque solo a uno o dos les tocaba. La mejora es la misma de siempre:
+
+- **`wait` con prioridad** (teoría): `wait(espera, hora_de_despertar)`, y en `tick` se hace `while (minrank(espera) <= hora_actual) signal(espera);`.
+- **Variables condición privadas** (práctica): una cola ordenada por hora de despertar, y una `cond espera[N]`.
+
+```text
+monitor Timer {
+  int hora_actual = 0;
+  cond espera[N];
+  colaOrdenada dormidos;                 # (hora_de_despertar, id), ordenada
+
+  procedure demorar(int intervalo, int id) {
+    int hora_de_despertar = hora_actual + intervalo;
+    insertar(dormidos, id, hora_de_despertar);
+    wait(espera[id]);
+  }
+  procedure tick() {
+    int aux, idAux;
+    hora_actual = hora_actual + 1;
+    aux = verPrimero(dormidos);
+    while (aux <= hora_actual) {          # despierto solo a los que les tocaba
+      sacar(dormidos, idAux);
+      signal(espera[idAux]);
+      aux = verPrimero(dormidos);
+    }
+  }
+}
+```
+
+### Rendezvous: el peluquero dormilón
+
+**El problema:** una peluquería con un peluquero y unas pocas sillas.
+
+- Si no hay clientes, el peluquero **duerme**.
+- Cuando llega un cliente y el peluquero duerme, **lo despierta** y se sienta en su silla.
+- Si el peluquero está ocupado, el cliente **espera** en otra silla.
+- Al terminar el corte, el peluquero **abre la puerta de salida** y espera que el cliente **se vaya** antes de cerrarla.
+
+**Rendezvous:** un **encuentro** donde **las dos partes tienen que llegar** antes de que cualquiera pueda seguir, como una barrera de 2 procesos. El peluquero y cada cliente pasan por **varias etapas** de encuentro.
+
+| Etapa | Quién espera a quién |
+|---|---|
+| 1. Empezar | El cliente espera que el peluquero esté disponible, y el peluquero espera que el cliente se siente |
+| 2. Terminar | El cliente espera que el peluquero abra la puerta |
+| 3. Irse | El peluquero espera que el cliente haya salido |
+
+```text
+monitor Peluqueria {
+  int peluquero = 0, silla = 0, abierto = 0;
+  cond peluquero_disponible, silla_ocupada, puerta_abierta, salio_cliente;
+
+  procedure corte_de_pelo() {                     # lo llama el cliente
+    while (peluquero == 0) wait(peluquero_disponible);
+    peluquero = peluquero - 1;
+    signal(silla_ocupada);                        # "ya me senté"
+    wait(puerta_abierta);                         # espero que termine
+    signal(salio_cliente);                        # "ya me fui"
+  }
+  procedure proximo_cliente() {                   # lo llama el peluquero
+    peluquero = peluquero + 1;
+    signal(peluquero_disponible);                 # "estoy libre"
+    wait(silla_ocupada);                          # espero que se siente
+  }
+  procedure corte_terminado() {                   # lo llama el peluquero
+    signal(puerta_abierta);                       # "listo, podés salir"
+    wait(salio_cliente);                          # espero que se vaya
+  }
+}
+```
+
+El peluquero hace en loop: `proximo_cliente(); cortar el pelo; corte_terminado();`.
+
+**Fijate el patrón:** en cada etapa uno hace `signal` ("ya llegué") y el otro hace `wait` ("te espero"). Es el mismo **"aviso y espero"** de la barrera de dos procesos con semáforos.
+
+### Scheduling de disco
+
+**El problema:** el tiempo de acceso a un disco depende del **seek time** (mover la cabeza al cilindro), del **retardo rotacional** y del **tiempo de transmisión**. El seek es el más grande, así que conviene **minimizar el movimiento de la cabeza**.
+
+| Política | Cómo elige | ¿Fair? |
+|---|---|---|
+| **SST** (Shortest Seek Time) | El pedido del cilindro **más cercano** | **No**: un pedido lejano puede esperar para siempre |
+| **SCAN / LOOK** (ascensor) | Avanza en una dirección atendiendo pedidos y después vuelve | **Sí**, pero un pedido justo detrás de la cabeza espera toda la ida y vuelta, así que **la espera varía mucho** |
+| **CSCAN / CLOOK** | Atiende **en una sola dirección**; al llegar al final, vuelve al principio sin atender | **Sí**, y **reduce la varianza** de la espera |
+
+**Implementación con monitor separado (CSCAN):** el usuario hace `Scheduler_Disco.pedir(cil)`, después accede al disco y después hace `Scheduler_Disco.liberar()`. Para CSCAN hay **dos colas**: los pedidos del **barrido actual** (cilindros mayores a la posición de la cabeza) y los del **próximo barrido** (menores). Cuando se vacía la actual, se intercambian.
+
+```text
+monitor Scheduler_Disco {
+  int posicion = -1, v_actual = 0, v_proxima = 1;
+  cond scan[2];
+
+  procedure pedir(int cil) {
+    if (posicion == -1) posicion = cil;               # disco libre
+    elseif (cil > posicion) wait(scan[v_actual], cil);
+    else wait(scan[v_proxima], cil);
+  }
+  procedure liberar() {
+    if (!empty(scan[v_actual])) posicion = minrank(scan[v_actual]);
+    elseif (!empty(scan[v_proxima])) { v_actual :=: v_proxima;  posicion = minrank(scan[v_actual]); }
+    else posicion = -1;
+    signal(scan[v_actual]);
+  }
+}
+```
+
+**Problemas de esta versión:**
+
+- El scheduler es **visible** para el usuario: si lo sacás, tenés que cambiar todos los procesos.
+- Todos tienen que **seguir el protocolo** `pedir`, usar, `liberar`. Si uno no lo sigue, el scheduling falla.
+
+**Mejor: monitor intermedio.** Un monitor `Interfaz_al_Disco` se pone **entre los usuarios y el driver del disco**. El usuario hace **un solo llamado**, `usar_disco(cil, parámetros, resultados)`, y el monitor le pasa los pedidos al driver en orden CSCAN.
+
+- El scheduling queda **transparente**.
+- No hay un protocolo de varios pasos que el usuario pueda romper.
+
+## Resumen en una línea cada uno
+
+- **Monitor:** un módulo con estado y procedures. La exclusión mutua es implícita y la sincronización por condición, explícita.
+- **`wait(cv)`:** me duermo y libero el monitor. **`signal(cv)`:** despierto al primero, y si no hay nadie el aviso se pierde.
+- **Signal and continue** (la de la materia): el que señala sigue y el despertado compite de nuevo por el monitor.
+- **`while` antes del `wait`:** con signal and continue, la condición puede cambiar antes de que vuelvas a entrar.
+- **Passing the condition:** le paso el recurso directo al despertado, así que alcanza un `if`.
+- **Condiciones privadas:** una `cond` por proceso más una cola ordenada, para despertar a uno puntual.
+- **Covering condition con `signal_all`:** es correcta pero ineficiente.
+- **Rendezvous:** etapas donde ambas partes tienen que llegar, armadas con "aviso y espero".
+- **Scheduling de disco:** SST no es fair; SCAN y CSCAN sí, y CSCAN además reduce la varianza.
+
+<Practice question="¿Por qué con signal and continue el wait de un monitor va dentro de un while? Mostrá una historia con el semáforo simulado donde usar if deja s en −1, y explicá por qué en la versión con passing the condition el if sí es correcto." />

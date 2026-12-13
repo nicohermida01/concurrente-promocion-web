@@ -1,0 +1,110 @@
+---
+import { ClientRouter } from 'astro:transitions';
+import '../styles/global.css';
+
+interface Props {
+  title: string;
+  description?: string;
+}
+const { title, description = 'Clases para preparar el examen teórico de promoción de Programación Concurrente (UNLP).' } = Astro.props;
+---
+<!doctype html>
+<html lang="es">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="description" content={description} />
+    <meta name="theme-color" content="#f2f4ef" />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <title>{title}</title>
+    <script is:inline>document.documentElement.classList.add('js');</script>
+    <ClientRouter fallback="swap" />
+  </head>
+  <body>
+    <a class="skip" href="#contenido">Saltar al contenido</a>
+    <slot />
+    <script>
+      const root = document.documentElement;
+      document.addEventListener('astro:after-swap', () => root.classList.add('js'));
+
+      let observers: IntersectionObserver[] = [];
+      let onScroll: (() => void) | null = null;
+
+      function init() {
+        observers.forEach((o) => o.disconnect());
+        observers = [];
+        if (onScroll) window.removeEventListener('scroll', onScroll);
+
+        // Diagrams and margin stamps play once, when they enter the viewport.
+        const reveal = new IntersectionObserver(
+          (entries) => {
+            for (const e of entries) {
+              if (!e.isIntersecting) continue;
+              e.target.classList.add(e.target.matches('.exam') ? 'is-seen' : 'in-view');
+              reveal.unobserve(e.target);
+            }
+          },
+          { rootMargin: '0px 0px -12% 0px', threshold: 0 },
+        );
+        document.querySelectorAll('[data-reveal], .exam').forEach((el) => reveal.observe(el));
+        observers.push(reveal);
+
+        // Rail: the train marks the section being read.
+        const links = [...document.querySelectorAll<HTMLAnchorElement>('[data-toc] a')];
+        const train = document.querySelector<HTMLElement>('[data-toc-train]');
+        if (!links.length || !train) return;
+        const targets = links
+          .map((a) => document.getElementById(decodeURIComponent(a.hash.slice(1))))
+          .filter((el): el is HTMLElement => !!el);
+
+        const update = () => {
+          const line = window.innerHeight * 0.3;
+          let current = 0;
+          targets.forEach((t, i) => {
+            if (t.getBoundingClientRect().top - line <= 0) current = i;
+          });
+          links.forEach((a, i) => {
+            if (i === current) a.setAttribute('aria-current', 'location');
+            else a.removeAttribute('aria-current');
+            a.classList.toggle('is-past', i < current);
+          });
+          const active = links[current];
+          const top = active.offsetTop + active.offsetHeight / 2;
+          train.style.transform = `translateY(${top}px)`;
+          train.style.opacity = '1';
+        };
+        let ticking = false;
+        onScroll = () => {
+          if (ticking) return;
+          ticking = true;
+          requestAnimationFrame(() => {
+            update();
+            ticking = false;
+          });
+        };
+        window.addEventListener('scroll', onScroll, { passive: true });
+        update();
+      }
+
+      document.addEventListener('astro:page-load', init);
+    </script>
+  </body>
+</html>
+
+<style>
+  .skip {
+    position: absolute;
+    left: 0.75rem;
+    top: -3rem;
+    z-index: 50;
+    background: var(--ink);
+    color: var(--paper);
+    font-family: var(--face-frame);
+    font-weight: 700;
+    padding: 0.5rem 0.8rem;
+    transition: top 150ms var(--ease-out);
+  }
+  .skip:focus {
+    top: 0.75rem;
+  }
+</style>

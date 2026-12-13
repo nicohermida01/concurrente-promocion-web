@@ -1,0 +1,66 @@
+---
+/**
+ * How far a value has travelled after each heartbeat round on an n×n grid:
+ * with diagonals a round covers Chebyshev distance 1, without them Manhattan distance 1.
+ */
+const n = 7;
+const src: [number, number] = [0, 0];
+const cheb = (x: number, y: number) => Math.max(Math.abs(x - src[0]), Math.abs(y - src[1]));
+const manh = (x: number, y: number) => Math.abs(x - src[0]) + Math.abs(y - src[1]);
+const cells = Array.from({ length: n * n }, (_, k) => [Math.floor(k / n), k % n] as [number, number]);
+const grids = [
+  { id: 'diag', name: 'Con diagonales (8 vecinos)', dist: cheb },
+  { id: 'nodiag', name: 'Sin diagonales (4 vecinos)', dist: manh },
+];
+const cell = 34;
+const size = n * cell;
+---
+<figure class="hb diagram" data-reveal>
+  <div class="pair">
+    {grids.map((g) => {
+      const rounds = Math.max(...cells.map(([x, y]) => g.dist(x, y)));
+      return (
+        <div class="panel">
+          <svg viewBox={`0 0 ${size} ${size}`} role="img" aria-label={`${g.name}: el valor llega a toda la grilla en ${rounds} rondas`}>
+            {cells.map(([x, y]) => {
+              const r = g.dist(x, y);
+              return (
+                <g class="cell" style={`--r:${r}`}>
+                  <rect x={y * cell + 1} y={x * cell + 1} width={cell - 2} height={cell - 2} class:list={[{ src: r === 0 }]} />
+                  <text x={y * cell + cell / 2} y={x * cell + cell / 2 + 5}>{r}</text>
+                </g>
+              );
+            })}
+          </svg>
+          <p class="name">{g.name}</p>
+          <p class="rounds">Rondas hasta que todos lo conocen: <strong>{rounds}</strong></p>
+        </div>
+      );
+    })}
+  </div>
+  <figcaption>
+    Grilla de 7 × 7. La esquina roja tiene el máximo de autos y está en un extremo de la grilla, que es el peor caso. Cada número es la ronda en la que esa esquina se entera: n − 1 = 6 rondas con diagonales y 2(n − 1) = 12 sin ellas.
+  </figcaption>
+</figure>
+
+<style>
+  .hb { margin: 2.2em 0 !important; }
+  .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1.4rem; border-top: 2px solid var(--ink); padding-top: 0.9rem; }
+  svg { display: block; width: 100%; max-width: 20rem; height: auto; font-family: var(--face-frame); font-variant-numeric: tabular-nums; }
+  rect { fill: var(--p1-wash); stroke: var(--paper); stroke-width: 1; transition: fill 380ms var(--ease-out); transition-delay: calc(var(--r) * 520ms + 200ms); }
+  rect.src { fill: var(--p2); }
+  text { text-anchor: middle; font-size: 13px; font-weight: 700; fill: var(--ink); transition: opacity 380ms var(--ease-out); transition-delay: calc(var(--r) * 520ms + 200ms); }
+  .cell:has(rect.src) text { fill: var(--paper); }
+  .in-view rect:not(.src) { fill: var(--p1); }
+  .in-view text { fill: var(--paper); }
+  :global(html.js) .diagram:not(.in-view) text { opacity: 0.25; }
+  :global(html:not(.js)) rect:not(.src) { fill: var(--p1); }
+  :global(html:not(.js)) text { fill: var(--paper); }
+  .name, .rounds { margin: 0.45rem 0 0; font-family: var(--face-frame); line-height: 1.25; }
+  .name { font-stretch: 74%; font-weight: 800; text-transform: uppercase; font-size: 0.8rem; letter-spacing: 0.03em; }
+  .rounds { font-stretch: 84%; font-size: 0.88rem; color: var(--ink-soft); }
+  .rounds strong { color: var(--p2); font-size: 1.05rem; }
+  figcaption { font-family: var(--face-frame); font-stretch: 85%; font-size: 0.86rem; color: var(--ink-soft); margin-top: 0.6rem; }
+  @media (max-width: 560px) { .pair { grid-template-columns: 1fr; } }
+  @media (prefers-reduced-motion: reduce) { rect, text { transition-delay: 0ms; transition-duration: 1ms; } }
+</style>

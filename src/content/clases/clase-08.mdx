@@ -1,0 +1,369 @@
+---
+numero: 8
+titulo: Paradigmas de interacción entre procesos
+teoria: Teoría 8
+resumen: Los 7 paradigmas, con ventajas y desventajas en PMA y PMS. Manager/worker. Heartbeat, con la topología de una red y el ejercicio de la ciudad n × n resuelto, con mensajes y diagonales. Pipeline. Prueba-eco. Broadcast. Token passing con exclusión mutua distribuida en PMA, resuelta. Servidores replicados.
+tomado: ["ago-22", "mar-23", "may-23", "sep-23", "oct-23", "1.er sem. 2024", "dic-24"]
+---
+import Exam from '../../components/Exam.astro';
+import Note from '../../components/Note.astro';
+import Practice from '../../components/Practice.astro';
+import HeartbeatGrid from '../../components/HeartbeatGrid.astro';
+import TokenRing from '../../components/TokenRing.astro';
+
+**La idea de toda esta clase:** los tres esquemas básicos (productor/consumidor, cliente/servidor y pares) se combinan en **patrones que se repiten**: los **paradigmas de interacción**. Es la clase **más pesada de los finales**. Tomaron:
+
+- **Exclusión mutua distribuida con token passing en PMA** (mar-23, oct-23, dic-24). En oct-23 y dic-24 era **obligatorio** tenerla bien para aprobar.
+- **Heartbeat sobre la ciudad n × n** de autos y motos (mar-23, oct-23, 1.er sem. 2024, dic-24). En dic-24, también obligatorio.
+- **Definir los paradigmas**, con ventajas y desventajas en PMA y PMS (ago-22, sep-23, oct-23).
+
+<Note kind="tip">
+La Teoría 8 es muy resumida: tiene las definiciones pero casi nada de código. Lo que falta (token ring, prueba-eco, el ejercicio de la ciudad) lo completo con **Andrews, capítulo 9**, que es la bibliografía de la cátedra.
+</Note>
+
+## Los 7 paradigmas
+
+| # | Paradigma | En una línea |
+|---|---|---|
+| 1 | **Manager/worker** | Un manager reparte tareas de una "bolsa" entre workers |
+| 2 | **Heartbeat** | Cada proceso, periódicamente, **manda a sus vecinos y recibe de ellos** |
+| 3 | **Pipeline** | La información **recorre una cadena** de procesos filtro |
+| 4 | **Prueba-eco** | Se **recorre un grafo o árbol** mandando pruebas y juntando ecos |
+| 5 | **Broadcast** | Se difunde información a todos para **decidir de forma descentralizada** |
+| 6 | **Token passing** | Un mensaje especial, **el token**, da permiso o junta información global |
+| 7 | **Servidores replicados** | **Varias instancias** de un servidor manejan un recurso |
+
+## Manager/worker (bag of tasks)
+
+**Bag of tasks con memoria compartida:** los workers comparten una **bolsa de tareas independientes**. Cada uno saca una, la ejecuta y quizás agrega tareas nuevas.
+
+**Con mensajes:** un proceso **manager implementa la bolsa**. Reparte las tareas, recibe los resultados y **detecta cuándo se terminó todo**. Es un esquema **cliente/servidor**, donde los workers piden trabajo y el manager les da.
+
+- **Ventajas:** **escalabilidad**, porque agregás workers sin cambiar nada, y **balance de carga automático**: el worker rápido simplemente pide más tareas.
+- **Ejemplo:** multiplicación de matrices ralas, donde cada tarea es una fila.
+
+## Heartbeat
+
+**Concepto:** sirve para **soluciones iterativas** que se quieren paralelizar. Los datos se **reparten entre workers** (divide & conquer) y cada uno actualiza **su parte**. Los valores nuevos dependen de los de **sus vecinos**, así que en cada paso se **intercambian valores**.
+
+**Analogía:** el latido del corazón. **Se expande** (manda información a los vecinos) y **se contrae** (recibe la de ellos e incorpora lo nuevo). Paso a paso, la información se propaga por toda la red.
+
+```text
+process worker[i = 1 to numWorkers] {
+  declaraciones e inicializaciones locales;
+  while (no terminado) {
+    send valores a los vecinos;
+    receive valores de los vecinos;
+    actualizar valores locales;
+  }
+}
+```
+
+**Ejemplos:** cálculos sobre grillas (imágenes), autómatas celulares (simulación de incendios, crecimiento biológico).
+
+### Topología de una red
+
+**El problema:** cada procesador conoce **solo a sus vecinos**. ¿Cómo hace cada uno para conocer **la topología completa** de la red?
+
+**Si se conoce el diámetro D** (la distancia más larga entre dos nodos): alcanza con **D rondas**. En cada ronda, cada nodo le manda a sus vecinos todo lo que sabe y hace un OR con lo que recibe.
+
+```text
+chan topologia[1:n]([1:n,1:n] bool);
+
+process Nodo[p = 1 to n] {
+  bool vecinos[1:n], nuevatop[1:n,1:n], top[1:n,1:n] = ([n*n] false);
+  top[p, 1..n] = vecinos;                         # al principio solo sé lo mío
+  for (r = 0; r < D; r++) {
+    for [q = 1 to n st vecinos[q]] send topologia[q](top);
+    for [q = 1 to n st vecinos[q]] {
+      receive topologia[p](nuevatop);
+      top = top or nuevatop;                      # incorporo lo nuevo
+    }
+  }
+}
+```
+
+Después de r rondas, cada nodo conoce la topología **hasta distancia r**.
+
+**Problemas de esta versión:**
+
+- **Rara vez se conoce D.**
+- **Sobran mensajes:** los nodos cercanos al "centro" aprenden todo enseguida y después siguen intercambiando sin aprender nada.
+- **Terminación:** ¿cómo sabe un nodo que ya terminó?
+
+**La mejora:** un nodo sabe que terminó **cuando cada fila de `top` tiene algún `true`**, es decir, cuando conoce a los vecinos de todos. Entonces hace **una última ronda** para pasarles lo que sabe, avisando que está **listo**. Los vecinos dejan de mandarle a los que ya están listos (`activo[q] = false`).
+
+<Note kind="warn">
+No siempre la terminación se puede detectar **localmente**. Que un nodo no haya aprendido nada en una ronda no significa que haya terminado: la información de un nodo lejano puede estar todavía en camino.
+</Note>
+
+### El ejercicio de la ciudad n × n
+
+<Exam when={["mar-23", "oct-23", "1.er sem. 2024", "dic-24"]} label="Heartbeat de autos y motos; en dic-24, obligatorio" />
+
+**El enunciado (dic-24):** una ciudad es una matriz A(n × n). De cada esquina (x, y) se sabe cuántos **autos** y cuántas **motos** cruzaron en la última hora, y cada esquina la maneja un proceso distinto P(x, y). Cada proceso se comunica con sus vecinos **izquierdo, derecho, arriba, abajo y las 4 diagonales**. Las esquinas de la grilla tienen 3 vecinos y los bordes tienen 5. Te piden:
+
+- **a)** Un algoritmo heartbeat para que **todos** conozcan la esquina con **más autos** y la esquina con **menos motos**, diciendo qué pasaje de mensajes usás y por qué.
+- **b)** Analizar la cantidad de mensajes.
+- **c)** Cómo se podría mejorar esa cantidad.
+- **d)** Qué pasaría si no existieran las diagonales.
+
+#### a) El algoritmo
+
+**La idea:** cada proceso guarda **el mejor valor que conoce hasta ahora**, con su posición. En cada ronda se lo manda a todos sus vecinos, recibe el de ellos y se queda con el mejor. La información avanza **un vecino por ronda**.
+
+**¿Cuántas rondas?** Lo que tarde en llegar el valor desde la esquina más lejana. Con diagonales, la distancia entre (x₁, y₁) y (x₂, y₂) es **max(|x₁ − x₂|, |y₁ − y₂|)**, así que la más lejana está a **n − 1**. Como nadie sabe de antemano dónde está el máximo, **todos hacen n − 1 rondas**.
+
+```text
+chan valores[1:n, 1:n](int maxA, int xA, int yA, int minM, int xM, int yM);
+
+process P[x = 1 to n, y = 1 to n] {
+  int autos, motos;                                # datos de mi esquina
+  int maxA = autos, xA = x, yA = y;                # mejor conocido: más autos
+  int minM = motos, xM = x, yM = y;                # mejor conocido: menos motos
+  int a, ax, ay, m, mx, my, cantVecinos;
+  lista de (i, j) vecinos = las posiciones válidas entre las 8 de alrededor;
+  cantVecinos = tamaño de la lista;                # 3, 5 u 8
+
+  for [r = 1 to n-1] {
+    for [cada (i, j) en vecinos] send valores[i, j](maxA, xA, yA, minM, xM, yM);
+    for [k = 1 to cantVecinos] {
+      receive valores[x, y](a, ax, ay, m, mx, my);
+      if (a > maxA) { maxA = a;  xA = ax;  yA = ay; }
+      if (m < minM) { minM = m;  xM = mx;  yM = my; }
+    }
+  }
+  # al terminar: (xA, yA) es la esquina con más autos y (xM, yM) la de menos motos
+}
+```
+
+**¿PMA o PMS? PMA, y hay que justificarlo:**
+
+- El heartbeat hace **"mando a todos y después recibo de todos"**. Con **PMS**, todos quedarían bloqueados en su primer `send` esperando que el vecino reciba, y el vecino también está enviando: **deadlock**.
+- Para evitarlo con PMS habría que **ordenar** quién manda primero. Con 4 vecinos alcanza con un tablero de ajedrez: las negras mandan y después reciben, y las blancas al revés. **Pero con diagonales el tablero no alcanza**, porque los vecinos en diagonal son del mismo color. Harían falta **4 colores** y el código se complica.
+- Con **PMA** el `send` no bloquea: cada uno manda sus mensajes y después recibe, sin riesgo de deadlock y con más concurrencia.
+
+**Un detalle fino que suma:** con PMA, un vecino rápido puede mandar su mensaje de la ronda r + 1 antes de que llegue el de la ronda r de otro vecino lento, así que los mensajes de distintas rondas se pueden mezclar. **Acá no importa**, porque máximo y mínimo son operaciones **idempotentes y monótonas**: recibir información "más nueva" nunca empeora el resultado. Para una **suma** sí habría que separar las rondas.
+
+<HeartbeatGrid />
+
+#### b) Cantidad de mensajes
+
+**Por ronda:** cada proceso manda un mensaje a cada vecino, así que hay un mensaje por cada vecino de cada proceso.
+
+| Tipo de esquina | Cuántas hay | Vecinos (con diagonales) |
+|---|---|---|
+| Esquinas de la grilla | 4 | 3 |
+| Bordes | 4(n − 2) | 5 |
+| Interiores | (n − 2)² | 8 |
+
+```text
+Mensajes por ronda = 4·3 + 4(n−2)·5 + (n−2)²·8  =  4n(n−1) + 4(n−1)²
+Rondas             = n − 1
+Total              = (n − 1) · [4n(n−1) + 4(n−1)²]  =  4(n−1)²(2n−1)
+```
+
+**Ejemplos:** con n = 4 son 84 mensajes por ronda y **252 en total**. Con n = 10 son 684 por ronda y **6156 en total**.
+
+Cada mensaje lleva **los dos resultados juntos**, el máximo de autos y el mínimo de motos con sus posiciones. Si los mandaras por separado, serían el **doble**.
+
+#### c) Cómo mejorar la cantidad de mensajes
+
+1. **Un único mensaje con los dos datos**, como hicimos. Es la mejora más simple.
+2. **Mandar solo cuando cambió algo.** Si un proceso no aprendió nada nuevo, no tiene sentido repetir lo mismo. **El costo:** los receptores ya no saben cuántos mensajes esperar en cada ronda, así que hace falta otro mecanismo de terminación.
+3. **Dejar de enviarle a quien ya está listo**, como en el algoritmo de topología: cuando un proceso sabe que terminó, avisa, y los vecinos dejan de mandarle.
+4. **Cambiar de estrategia:** si se acepta perder la simetría, una **reducción en árbol** hasta una esquina y después una **difusión** usa **2(n² − 1)** mensajes en total, muchísimos menos. A cambio, ya no es heartbeat: hay un coordinador y más pasos secuenciales.
+
+#### d) ¿Qué pasaría sin diagonales?
+
+Mirá el diagrama de arriba: **sin diagonales la información viaja más lento**.
+
+- La distancia pasa a ser **|x₁ − x₂| + |y₁ − y₂|** (Manhattan), así que la esquina más lejana está a **2(n − 1)**. Hacen falta **el doble de rondas**.
+- Cada proceso tiene **menos vecinos**: 2 en las esquinas, 3 en los bordes y 4 en el interior.
+
+```text
+Mensajes por ronda = 4·2 + 4(n−2)·3 + (n−2)²·4  =  4n(n−1)
+Rondas             = 2(n − 1)
+Total              = 2(n − 1) · 4n(n−1)  =  8n(n−1)²
+```
+
+| | Con diagonales | Sin diagonales |
+|---|---|---|
+| Rondas | n − 1 | **2(n − 1)** |
+| Mensajes por ronda | 4n(n−1) + 4(n−1)² | **4n(n−1)**, menos |
+| Total | 4(n−1)²(2n−1) | **8n(n−1)²**, un poco más |
+| n = 10 | 9 rondas, 6156 mensajes | **18 rondas, 6480 mensajes** |
+
+**Conclusión:** sin diagonales hay **menos mensajes por ronda**, pero como hacen falta **el doble de rondas**, el total de mensajes **es mayor** (8n(n−1)² contra 8n(n−1)² − 4(n−1)²) y **tarda el doble**.
+
+**¿Y si los procesos no conocieran el tamaño de la grilla?** No podrían saber cuántas rondas hacer. Habría que **detectar la terminación** de otra forma: calcular primero la topología o el diámetro con el algoritmo de topología, o usar un esquema como el de los nodos "listos".
+
+## Pipeline
+
+**Concepto:** un arreglo lineal de **procesos filtro**. Cada uno recibe por un canal de entrada y entrega por un canal de salida. Los workers pueden estar en procesadores que operan en paralelo. Hay tres esquemas:
+
+| Esquema | Cómo es |
+|---|---|
+| **Abierto** | W1 en la entrada y Wn en la salida |
+| **Circular** | Wn se conecta con W1. Sirve para procesos iterativos o que no se resuelven en una sola pasada |
+| **Cerrado** | Un **coordinador** maneja la realimentación entre Wn y W1 |
+
+**Ejemplo:** multiplicación de matrices en bloques. Otro ejemplo que ya vimos es la criba de Eratóstenes de la Clase 6.
+
+## Prueba-eco (probe/echo)
+
+**Concepto:** es el **análogo concurrente de DFS** para recorrer un árbol o un grafo distribuido. Un nodo manda una **prueba (probe)** a sus sucesores y **espera la respuesta (eco)**. Las pruebas se mandan **en paralelo** a todos los sucesores.
+
+**¿Para qué?** Para **diseminar o juntar información** en redes donde **no se conoce de antemano** cuántos nodos activos hay, como redes móviles, búsquedas en la web, bases de datos o juegos.
+
+**Ejemplo (Andrews): juntar la topología con prueba-eco sobre un árbol.** Un iniciador manda la prueba a la raíz. Cada nodo la reenvía a sus hijos, espera los ecos con lo que sabe cada subárbol, combina y responde a su padre.
+
+```text
+chan probe[1:n](int emisor);
+chan echo[1:n](bool top[1:n,1:n]);
+
+process Nodo[p = 1 to n] {
+  bool vecinos[1:n], top[1:n,1:n] = ([n*n] false), nuevatop[1:n,1:n];
+  int padre;
+  top[p, 1..n] = vecinos;
+  receive probe[p](padre);                                  # me llega la prueba
+  for [q = 1 to n st vecinos[q] and q <> padre]
+    send probe[q](p);                                       # la paso a mis hijos, en paralelo
+  for [q = 1 to n st vecinos[q] and q <> padre] {
+    receive echo[p](nuevatop);                              # junto los ecos
+    top = top or nuevatop;
+  }
+  send echo[padre](top);                                    # respondo hacia arriba
+}
+```
+
+- **Mensajes en un árbol: 2(n − 1)**, una prueba y un eco por arista.
+- **En un grafo con ciclos**, un nodo puede recibir **varias pruebas**. Se queda con la primera como padre y a las siguientes les responde enseguida con un **eco vacío**. Los mensajes pasan a ser **2 por arista**.
+
+## Broadcast
+
+En la mayoría de las LAN hay una primitiva **`broadcast ch(m);`** que le manda el mensaje **a todos**.
+
+- Los mensajes de un mismo emisor llegan **en el orden en que se mandaron**.
+- Pero **broadcast no es atómico**: los mensajes de A y de B pueden llegarles a distintos procesos **en distinto orden**.
+
+**¿Para qué?** Para **diseminar información** o resolver **sincronización distribuida**. El ejemplo de la teoría son los **semáforos distribuidos**, basados en un **orden total de eventos** con **relojes lógicos**:
+
+- Cada proceso tiene un **reloj lógico**, un contador. Lo incrementa en cada evento, le pone su valor (timestamp) a los mensajes que manda y, al recibir, lo ajusta a **max(el suyo, el del mensaje) + 1**.
+- Ordenando los eventos por **(timestamp, id del proceso)** todos ven **el mismo orden**.
+- Un semáforo distribuido hace broadcast de los P y los V con timestamp. Cada pedido tiene que ser **confirmado (ack) por todos**, así que **usa muchos mensajes**.
+
+## Token passing
+
+**Concepto:** un mensaje especial, **el token**, circula entre los procesos y se usa para:
+
+- **dar un permiso**, como en exclusión mutua distribuida;
+- **juntar información global**, como en la detección de terminación.
+
+### Exclusión mutua distribuida con token passing en PMA
+
+<Exam when={["mar-23", "oct-23", "dic-24"]} label="Obligatorio para aprobar en oct-23 y dic-24" />
+
+**¿Cuándo hay sección crítica en un programa distribuido?** Cuando hay un **recurso que solo puede usar un proceso a la vez**, como un enlace de comunicación o la consistencia de una base de datos distribuida.
+
+**Tres soluciones posibles:**
+
+| Solución | Comentario |
+|---|---|
+| **Monitor activo** (un servidor que da permiso) | La más simple y eficiente en muchos casos, por ejemplo con locks de archivos. Pero es **centralizada** |
+| **Semáforos distribuidos** con broadcast | **Descentralizada**, pero cada operación requiere **muchos mensajes** (broadcast más acks) |
+| **Token ring** | **Descentralizada, fair y con muchos menos mensajes** |
+
+**La idea del token ring:** los usuarios tienen trabajo que hacer, así que no queremos que además tengan que hacer circular el token. Por eso cada `User[i]` tiene un **`Helper[i]`**, y los helpers forman **un anillo** por donde circula **un único token**. Cuando el token llega a `Helper[i]`:
+
+- si su usuario **no quiere entrar**, lo pasa al siguiente;
+- si **quiere entrar**, le da permiso, **espera que salga** y recién entonces pasa el token.
+
+<TokenRing />
+
+```text
+chan token[1:n](), enter[1:n](), go[1:n](), exit[1:n]();
+
+process Helper[i = 1 to n] {
+  while (true) {
+    receive token[i]();                 # espero el token
+    if (not empty(enter[i])) {          # ¿mi usuario quiere entrar?
+      receive enter[i]();
+      send go[i]();                     # le doy permiso
+      receive exit[i]();                # espero que salga
+    }
+    send token[i mod n + 1]();          # paso el token al siguiente
+  }
+}
+
+process User[i = 1 to n] {
+  while (true) {
+    send enter[i]();                    # protocolo de entrada
+    receive go[i]();
+    sección crítica;
+    send exit[i]();                     # protocolo de salida
+    sección no crítica;
+  }
+}
+
+# al arrancar, alguien inyecta el único token:  send token[1]();
+```
+
+**Por qué es correcta. El invariante (Andrews) es: `User[i]` está en su SC ⇒ `Helper[i]` tiene el token, y hay exactamente un token.**
+
+- **Exclusión mutua:** hay **un solo token**, y un usuario solo entra si su helper lo tiene.
+- **Sin deadlock:** el token **siempre circula**, porque el helper lo pasa aunque nadie lo quiera.
+- **Fair (eventual entrada):** el token da la vuelta completa, así que **todo helper lo recibe en algún momento** y su usuario entra si quiere.
+- **Por qué PMA:** el usuario hace `send enter[i]` y **no se bloquea** si su helper está ocupado con el token en otro lado. El helper usa `empty(enter[i])` para **no quedarse esperando** a un usuario que no quiere entrar. Y como `send token` no bloquea, el token avanza sin acoplar a los helpers.
+
+**Desventajas para mencionar:**
+
+- El token **circula aunque nadie quiera entrar**, lo que es overhead de mensajes. En software conviene meter un pequeño **delay** en cada helper para que gire más lento.
+- Un usuario puede tener que **esperar hasta n pasos** a que le llegue el token.
+- **Si el token se pierde** o un proceso falla, se traba todo. Hay variantes que **regeneran el token** o usan **dos tokens** en sentidos opuestos.
+
+### Detección de terminación en un anillo
+
+El token también sirve para **juntar información global**. Ejemplo: **detectar que una computación distribuida terminó**. No alcanza con que cada proceso esté ocioso, porque puede haber **mensajes en tránsito** que lo vuelvan a activar.
+
+**La idea (Andrews):** un token recorre el anillo. Si da **una vuelta completa** encontrando a todos ociosos **y sin que nadie haya recibido mensajes mientras tanto**, la computación terminó. Para saber si alguien recibió mensajes, los procesos se **"colorean"**: se marcan cuando reciben un mensaje, y el token se invalida si pasa por un proceso marcado.
+
+## Servidores replicados
+
+**Concepto:** un servidor se **replica** cuando hay **varias instancias de un recurso** y cada servidor maneja una. También sirve para darles a los clientes **la ilusión de un único recurso** cuando en realidad hay varios.
+
+**Ejemplo: los filósofos, en tres modelos.**
+
+| Modelo | Cómo es | Comunicación |
+|---|---|---|
+| **Centralizado** | **Un** mozo decide quién come | Los filósofos hablan con un único mozo |
+| **Distribuido** | **5 mozos, uno por tenedor** | Cada filósofo habla con 2 mozos, el izquierdo y el derecho. **Los mozos no se comunican entre sí** |
+| **Descentralizado** | **Un mozo por filósofo** | Cada filósofo habla con **su** mozo, y **los mozos se comunican con sus 2 vecinos** para decidir |
+
+## Ventajas y desventajas en PMA y PMS
+
+<Exam when={["ago-22", "sep-23", "oct-23"]} label="Definir paradigmas, ventajas y desventajas en PMA y PMS" />
+
+| Paradigma | Ventajas | Desventajas | ¿PMA o PMS? |
+|---|---|---|---|
+| **Heartbeat** | Simétrico, simple y paralelo. Natural para problemas iterativos sobre grillas | Muchos mensajes por ronda. El más lento marca el ritmo. La terminación es difícil si no se conoce el diámetro | **PMA.** Con PMS, "mando a todos y después recibo" da deadlock; hay que ordenar los envíos y se pierde concurrencia |
+| **Token passing** | Descentralizado, fair y con pocos mensajes por pedido | El token circula aunque nadie lo necesite. Espera de hasta n pasos. Si se pierde el token, se traba todo | **PMA.** Pasar el token no bloquea y el helper puede consultar `empty`. Con PMS, cada pase acopla a los dos vecinos y no se puede "consultar sin esperar" |
+| **Servidores replicados** | Más concurrencia y disponibilidad, balance de carga, transparencia para el cliente | Mantener **consistentes** las réplicas y coordinarlas cuesta mensajes | **PMA** deja que el cliente siga, por ejemplo al liberar. Con **PMS** el servidor necesita comunicación guardada para atender a cualquiera, y el cliente se bloquea |
+| **Prueba-eco** | Recorre redes **desconocidas o dinámicas** en paralelo y junta información global | 2 mensajes por arista, y en grafos hay que manejar pruebas duplicadas | **PMA.** Las pruebas salen **en paralelo** sin esperar. Con PMS cada prueba bloquea, y dos nodos que se prueban mutuamente al mismo tiempo pueden caer en **deadlock** |
+
+<Note kind="key">
+**El patrón general:** **PMA** da más concurrencia y menos riesgo de deadlock en los paradigmas donde todos mandan a la vez (heartbeat, prueba-eco, token passing). **PMS** sincroniza "gratis" en cada mensaje, pero obliga a cuidar el orden de envíos y recepciones.
+</Note>
+
+## Resumen en una línea cada uno
+
+- **Manager/worker:** la bolsa de tareas la maneja un manager. Escala y balancea la carga.
+- **Heartbeat:** mando y recibo de mis vecinos, y la información avanza un vecino por ronda.
+- **Ciudad n × n:** n − 1 rondas con diagonales y 2(n − 1) sin. Totales: 4(n−1)²(2n−1) contra 8n(n−1)².
+- **Pipeline:** cadena de filtros, que puede ser abierta, circular o cerrada.
+- **Prueba-eco:** DFS concurrente. Prueba hacia abajo y eco hacia arriba, 2 mensajes por arista.
+- **Broadcast:** a todos pero sin atomicidad. Con relojes lógicos da un orden total.
+- **Token ring:** un token, un helper por usuario. Exclusión mutua fair y descentralizada.
+- **Servidores replicados:** filósofos en modelo centralizado, distribuido y descentralizado.
+
+<Practice question="Implementá la exclusión mutua distribuida con token passing en PMA para N procesos, sin mirar, y justificá por qué cumple exclusión mutua, ausencia de deadlock y eventual entrada. Después decí qué cambiaría si usaras PMS." />

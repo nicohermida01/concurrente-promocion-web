@@ -1,0 +1,485 @@
+---
+numero: 9
+titulo: Pthreads y MPI
+teoria: Teoría 9
+resumen: Pthreads, con threads, mutex, tipos de mutex, trylock y variables condición. Semáforos en Pthreads. Cómo simular un monitor con Pthreads, paso a paso. Send y receive bloqueantes y no bloqueantes. MPI, con comunicadores, punto a punto, Isend, Wait y Test, Probe y comunicaciones colectivas. Qué hace un MPI_Bcast con 8 procesos.
+tomado: ["1.er sem. 2024"]
+---
+import Exam from '../../components/Exam.astro';
+import Note from '../../components/Note.astro';
+import Practice from '../../components/Practice.astro';
+import BcastTree from '../../components/BcastTree.astro';
+
+**La idea de toda esta clase:** todo lo que vimos en pseudocódigo existe en **bibliotecas reales**:
+
+- **Pthreads** para memoria compartida, que son nuestros semáforos y monitores.
+- **MPI** para pasaje de mensajes.
+
+En la promo del 1.er sem. 2024 preguntaron justo esto:
+
+- ¿Cuáles son las **variables principales** de Pthreads (mutex, variables condición, etc.)?
+- ¿Cómo se puede **simular un monitor** con Pthreads?
+- ¿Qué hace un **broadcast de MPI** cuando se envía un número a 8 procesos, con los parámetros de `MPI_Bcast` y la necesidad de que **todos** lo llamen?
+
+## Pthreads
+
+**Thread (hilo):** un proceso **liviano**. Tiene **su propio contador de programa y su propia pila**, pero **comparte el espacio de direcciones** con los otros threads del proceso: no maneja el "contexto pesado", como las tablas de páginas.
+
+Al principio cada sistema operativo tenía su propio mecanismo de threads, poco portable. A mediados de los 90, **POSIX** estandarizó una biblioteca en C: **Pthreads**. Los conceptos sirven igual para Java threads, threads de Windows, etc.
+
+### Crear y terminar threads
+
+```c
+#include <pthread.h>
+
+int pthread_create(pthread_t *thread, const pthread_attr_t *attr,
+                   void *(*funcion)(void *), void *arg);   // crea un thread que ejecuta funcion(arg)
+int pthread_exit(void *res);                              // termina el thread que la llama
+int pthread_join(pthread_t thread, void **ptr);           // espera a que ese thread termine
+int pthread_cancel(pthread_t thread);                     // cancela un thread
+```
+
+**El `main` tiene que esperar** con `pthread_join` a que terminen todos los threads.
+
+### Las variables de sincronización de Pthreads
+
+<Exam when={["1.er sem. 2024"]} label="Variables principales de Pthreads" />
+
+| Tipo | Para qué | Operaciones |
+|---|---|---|
+| **`pthread_mutex_t`** | **Exclusión mutua** (secciones críticas) | `pthread_mutex_init`, `_lock`, `_unlock`, `_trylock` |
+| **`pthread_cond_t`** | **Sincronización por condición**. Siempre va asociada a un mutex | `pthread_cond_init`, `_wait`, `_timedwait`, `_signal`, `_broadcast`, `_destroy` |
+| **`sem_t`** (de `semaphore.h`) | **Semáforos** | `sem_init`, `sem_wait` (P) y `sem_post` (V) |
+| **`pthread_t`** | Identificador de un thread | `pthread_create`, `pthread_join` |
+| **`pthread_attr_t`**, `pthread_mutexattr_t`, … | **Objetos de atributos** para configurar threads, mutex y variables condición | `pthread_attr_init`, `pthread_mutexattr_settype_np`, … |
+
+### Mutex: exclusión mutua
+
+**Un mutex** tiene dos estados: **bloqueado** y **desbloqueado**. **Un solo thread** a la vez puede tenerlo bloqueado, y bloquearlo es **atómico**.
+
+- Para entrar a la sección crítica, el thread **bloquea el mutex** (`lock`).
+- Al salir, lo **desbloquea** (`unlock`).
+- **Todos los mutex se inicializan desbloqueados.**
+
+```c
+int pthread_mutex_init(pthread_mutex_t *mutex, const pthread_mutexattr_t *attr);
+int pthread_mutex_lock(pthread_mutex_t *mutex);
+int pthread_mutex_unlock(pthread_mutex_t *mutex);
+```
+
+**Productor/consumidor (buffer de 1) solo con mutex:**
+
+```c
+void *productor(void *datos) {
+  tipo_elemento elem;  int ok;
+  while (true) {
+    ok = 0;
+    generar_elemento(&elem);
+    while (ok == 0) {                         // reintento: ¡busy waiting!
+      pthread_mutex_lock(&mutex);
+      if (hayElemento == 0) { Buffer = elem;  hayElemento = 1;  ok = 1; }
+      pthread_mutex_unlock(&mutex);
+    }
+  }
+}
+```
+
+El consumidor es simétrico: espera `hayElemento == 1`. Funciona, pero **es busy waiting**, como el monitor sin variables condición de la Clase 4.
+
+**Tipos de mutex**, que se eligen con los atributos antes de inicializarlo:
+
+| Tipo | Si el thread que lo tiene vuelve a hacer `lock`… |
+|---|---|
+| **Normal** | **Deadlock**: se bloquea esperándose a sí mismo |
+| **Recursive** | **Se permite**: incrementa un contador, y hay que hacer un `unlock` por cada `lock` |
+| **Error check** | **Devuelve un error** |
+
+**Overhead de los locks:** un lock es un **punto de serialización**. Si metés mucho código adentro de la sección crítica, la performance cae. **`pthread_mutex_trylock`** intenta tomar el lock y **devuelve el control enseguida** diciendo si pudo o no. Así el thread puede hacer otra cosa en lugar de quedarse esperando, y además es más barato porque no maneja colas de espera.
+
+### Variables condición
+
+**Concepto:** igual que en monitores, permiten que un thread **se bloquee hasta que se cumpla un predicado**. Diferencias y detalles:
+
+- **Siempre tienen un mutex asociado.** El thread bloquea el mutex, chequea el predicado sobre las variables compartidas y, si es falso, hace `pthread_cond_wait`.
+- **`pthread_cond_wait(&cond, &mutex)` libera el mutex y duerme, sin usar CPU.** Cuando lo despiertan, **vuelve a tomar el mutex** antes de seguir. Es exactamente el `wait` de un monitor.
+- Una misma variable condición se puede asociar a varios predicados, pero queda difícil de depurar.
+
+```c
+int pthread_cond_wait(pthread_cond_t *cond, pthread_mutex_t *mutex);
+int pthread_cond_timedwait(pthread_cond_t *cond, pthread_mutex_t *mutex, const struct timespec *abstime);
+int pthread_cond_signal(pthread_cond_t *cond);       // despierta a uno
+int pthread_cond_broadcast(pthread_cond_t *cond);    // despierta a todos (signal_all)
+int pthread_cond_init(pthread_cond_t *cond, const pthread_condattr_t *attr);
+int pthread_cond_destroy(pthread_cond_t *cond);
+```
+
+**Productor/consumidor bien hecho:**
+
+```c
+void *productor(void *datos) {
+  tipo_elemento elem;
+  while (true) {
+    generar_elemento(elem);
+    pthread_mutex_lock(&mutex);
+    while (hayElemento == 1) pthread_cond_wait(&vacio, &mutex);    // while, como en monitores
+    Buffer = elem;  hayElemento = 1;
+    pthread_cond_signal(&lleno);
+    pthread_mutex_unlock(&mutex);
+  }
+}
+
+void *consumidor(void *datos) {
+  tipo_elemento elem;
+  while (true) {
+    pthread_mutex_lock(&mutex);
+    while (hayElemento == 0) pthread_cond_wait(&lleno, &mutex);
+    elem = Buffer;  hayElemento = 0;
+    pthread_cond_signal(&vacio);
+    pthread_mutex_unlock(&mutex);
+    procesar_elemento(elem);
+  }
+}
+```
+
+**El `while` es por lo mismo que en la Clase 4:** la semántica es **signal and continue**. Entre que te despiertan y que volvés a tomar el mutex, otro thread puede haber cambiado el estado.
+
+### Atributos
+
+Un **attribute object** describe las propiedades de un thread, un mutex o una variable condición, y se le pasa a la función que lo inicializa. Mejora la **modularidad** y hace el código **más fácil de modificar**.
+
+```c
+pthread_attr_init(&attr);          // atributos de thread: detachstate, stacksize, schedpolicy, …
+pthread_mutexattr_init(&mattr);
+pthread_mutexattr_settype_np(&mattr, PTHREAD_MUTEX_RECURSIVE_NP);   // NORMAL / RECURSIVE / ERRORCHECK
+```
+
+## Semáforos en Pthreads
+
+Vienen en `semaphore.h`:
+
+- **`sem_t semaforo;`**: se declaran **globales** a los threads.
+- **`sem_init(&semaforo, alcance, inicial);`**:
+  - `inicial` es el valor inicial;
+  - `alcance` es **0** si lo comparten solo los threads de un proceso, y **distinto de 0** si lo comparten varios procesos.
+- **`sem_wait(&semaforo);`** es el **P**.
+- **`sem_post(&semaforo);`** es el **V**.
+
+<Note kind="warn">
+Hay funciones extra (wait condicional, consultar el valor, destruir), pero **en la práctica de la materia no se pueden usar**. Es la misma regla que con `empty` en los monitores.
+</Note>
+
+```c
+sem_t vacio, lleno;  int dato, numItems;
+
+void *Productor(void *arg) {
+  for (int item = 1; item <= numItems; item++) {
+    sem_wait(&vacio);  dato = item;  sem_post(&lleno);
+  }
+  pthread_exit(NULL);
+}
+void *Consumidor(void *arg) {
+  int total = 0, aux;
+  for (int item = 1; item <= numItems; item++) {
+    sem_wait(&lleno);  aux = dato;  sem_post(&vacio);
+    total = total + aux;
+  }
+  printf("TOTAL: %d\n", total);
+  pthread_exit(NULL);
+}
+// en main: sem_init(&vacio, SHARED, 1);  sem_init(&lleno, SHARED, 0);
+//          pthread_create(...) para los dos, y pthread_join(...) de los dos
+```
+
+Es el **semáforo binario dividido** de la Clase 3, en C.
+
+## Cómo simular un monitor con Pthreads
+
+<Exam when={["1.er sem. 2024"]} label="¿Cómo se simula un monitor con Pthreads?" />
+
+**Pthreads no tiene monitores**, pero tiene las dos piezas para armarlos:
+
+| Lo que da el monitor | Cómo se simula en Pthreads |
+|---|---|
+| **Exclusión mutua implícita** | **Un mutex por monitor**: se bloquea **al entrar** a cada procedure y se desbloquea **al salir** |
+| **Variables condición** | **`pthread_cond_t`**, asociadas a **ese mismo mutex** |
+| `wait(cv)` | `pthread_cond_wait(&cv, &mutex)`, que libera el mutex del monitor mientras duerme |
+| `signal(cv)` / `signal_all(cv)` | `pthread_cond_signal(&cv)` / `pthread_cond_broadcast(&cv)` |
+| Variables permanentes | Variables **globales** compartidas por los threads |
+| Llamado `Monitor.op()` | **Se reemplaza por el código del procedure**, entre `lock` y `unlock` |
+
+<Note kind="warn">
+La diapositiva dice "Pthreads **no** permite manejar la exclusión mutua por medio de las variables mutex", pero es un error de tipeo: **sí permite**, y es justamente lo que usamos para simular la exclusión mutua del monitor.
+</Note>
+
+**Paso a paso, con lectores y escritores (la versión con passing the condition de la Clase 4):**
+
+**Paso 1: un mutex por monitor.** Hay un solo monitor (`Controlador`), así que hay **un mutex**, que se declara e inicializa en el `main` junto con las variables condición `ok_leer` y `ok_escribir`.
+
+```c
+int nr = 0, nw = 0, dr = 0, dw = 0;
+pthread_cond_t ok_leer, ok_escribir;
+pthread_mutex_t mutex;
+
+int main(int argc, char *argv[]) {
+  pthread_cond_init(&ok_leer, NULL);
+  pthread_cond_init(&ok_escribir, NULL);
+  pthread_mutex_init(&mutex, NULL);
+  for (i = 0; i < E; i++) pthread_create(&escritores[i], &attr, Escritor, NULL);
+  for (i = 0; i < L; i++) pthread_create(&lectores[i], &attr, Lector, NULL);
+  ...
+}
+```
+
+**Paso 2: envolver cada llamado** con `lock` y `unlock`:
+
+```c
+pthread_mutex_lock(&mutex);   Controlador.pedido_leer();   pthread_mutex_unlock(&mutex);
+// lee la BD
+pthread_mutex_lock(&mutex);   Controlador.libera_leer();   pthread_mutex_unlock(&mutex);
+```
+
+**Paso 3: reemplazar cada llamado por el código del procedure**, cambiando `wait` y `signal` por sus equivalentes:
+
+```c
+void *lector(void *arg) {
+  while (true) {
+    pthread_mutex_lock(&mutex);                           // pedido_leer
+    if (nw > 0) { dr = dr + 1;  pthread_cond_wait(&ok_leer, &mutex); }
+    else nr = nr + 1;
+    pthread_mutex_unlock(&mutex);
+
+    // lee la BD
+
+    pthread_mutex_lock(&mutex);                           // libera_leer
+    nr = nr - 1;
+    if (nr == 0 && dw > 0) {
+      dw = dw - 1;
+      pthread_cond_signal(&ok_escribir);
+      nw = nw + 1;                                        // el escritor ya queda contado
+    }
+    pthread_mutex_unlock(&mutex);
+  }
+}
+
+void *escritor(void *arg) {
+  while (true) {
+    pthread_mutex_lock(&mutex);                           // pedido_escribir
+    if (nr > 0 || nw > 0) { dw = dw + 1;  pthread_cond_wait(&ok_escribir, &mutex); }
+    else nw = nw + 1;
+    pthread_mutex_unlock(&mutex);
+
+    // escribe la BD
+
+    pthread_mutex_lock(&mutex);                           // libera_escribir
+    if (dw > 0) { dw = dw - 1;  pthread_cond_signal(&ok_escribir); }
+    else {
+      nw = nw - 1;
+      if (dr > 0) { nr = dr;  dr = 0;  pthread_cond_broadcast(&ok_leer); }
+    }
+    pthread_mutex_unlock(&mutex);
+  }
+}
+```
+
+<Note kind="warn">
+En la diapositiva, el `nw = nw + 1` de `libera_leer` aparece como un `else` separado. Va **adentro del `if`**, junto con el `signal`, como en el monitor original: el lector que despierta al escritor **lo cuenta por él**.
+</Note>
+
+**La respuesta para el examen:** Pthreads no tiene monitores, pero se simulan con un **mutex por monitor**, que se bloquea al principio y se libera al final de cada procedure (la exclusión mutua implícita), y con **variables condición** asociadas a ese mutex para la sincronización por condición: `cond_wait` libera el mutex mientras el thread duerme. Las variables permanentes pasan a ser globales, y cada llamado al monitor se reemplaza por el código del procedure entre `lock` y `unlock`. Como la semántica es signal and continue, las esperas se hacen con `while`, salvo que se use passing the condition.
+
+## Pasaje de mensajes en bibliotecas
+
+### La semántica del send
+
+```c
+// P0                         // P1
+a = 100;                      receive(&a, 1, 0);
+send(&a, 1, 1);               printf("%d\n", a);
+a = 0;
+```
+
+**La semántica del send exige que P1 imprima 100, no 0**, aunque P0 cambie `a` enseguida. ¿Cómo se garantiza eso? Depende del protocolo:
+
+| Protocolo | Cómo funciona | Costo |
+|---|---|---|
+| **Bloqueante sin buffering** | El send no devuelve el control hasta que **el receptor recibió** | El emisor queda **ocioso** esperando |
+| **Bloqueante con buffering** | El send **copia el dato a un buffer** y devuelve el control | Manejo y memoria del buffer |
+| **No bloqueante** (con o sin buffering) | Devuelve el control **enseguida**, y hay que **chequear después** que terminó | **El programador** tiene que asegurar la semántica: no tocar `a` hasta que el envío termine |
+
+## MPI (Message Passing Interface)
+
+**MPI** es una **biblioteca estándar** de pasaje de mensajes para C y Fortran. Define más de 125 rutinas y la implementan casi todos los fabricantes. Algunas características:
+
+- **Modelo SPMD:** **todos los procesos corren el mismo programa** y se distinguen por su número (rank).
+- Todo empieza con **`MPI_`**, y una operación exitosa devuelve `MPI_SUCCESS`.
+- **Con 6 rutinas** ya se pueden escribir programas paralelos: `MPI_Init`, `MPI_Finalize`, `MPI_Comm_size`, `MPI_Comm_rank`, `MPI_Send` y `MPI_Recv`.
+
+### Lo básico
+
+```c
+#include <mpi.h>
+int main(int argc, char *argv[]) {
+  int cantidad, identificador;
+  MPI_Init(&argc, &argv);                                 // primero de todo, en todos los procesos
+  MPI_Comm_size(MPI_COMM_WORLD, &cantidad);               // ¿cuántos procesos hay?
+  MPI_Comm_rank(MPI_COMM_WORLD, &identificador);          // ¿quién soy? (0 .. cantidad-1)
+  printf("Soy %d de %d\n", identificador, cantidad);
+  MPI_Finalize();                                         // último llamado MPI
+}
+```
+
+**Comunicador** (`MPI_Comm`): define **el dominio de comunicación**, es decir, qué procesos participan. **`MPI_COMM_WORLD`** incluye a todos. Un proceso puede estar en varios comunicadores y tener un rank distinto en cada uno. **Toda operación indica sobre qué comunicador se hace.**
+
+**Tipos de datos:** `MPI_CHAR`, `MPI_INT`, `MPI_LONG`, `MPI_FLOAT`, `MPI_DOUBLE`, `MPI_BYTE`, `MPI_PACKED`, etc.
+
+### Punto a punto, bloqueante
+
+```c
+MPI_Send(void *buf, int cantidad, MPI_Datatype tipo, int destino, int tag, MPI_Comm com);
+MPI_Recv(void *buf, int cantidad, MPI_Datatype tipo, int origen, int tag, MPI_Comm com, MPI_Status *estado);
+```
+
+- **Variantes del send:** `MPI_Send`, **`MPI_Ssend`** (sincrónico, sin buffering: como PMS) y **`MPI_Bsend`** (con buffering: como PMA).
+- **`tag`** sirve para distinguir tipos de mensaje.
+- **Comodines** en el receive: **`MPI_ANY_SOURCE`** y **`MPI_ANY_TAG`**.
+- **`MPI_Status`** tiene `MPI_SOURCE`, `MPI_TAG` y `MPI_ERROR`, que sirven para saber **quién mandó** cuando usaste un comodín. Con **`MPI_Get_count(&estado, tipo, &cant)`** sabés cuántos elementos llegaron.
+
+**Ejemplo: dos procesos intercambian valores (14 y 25).**
+
+```c
+MPI_Comm_rank(MPI_COMM_WORLD, &id);
+if (id == 0) { idAux = 1;  valor = 14; }
+else         { idAux = 0;  valor = 25; }
+MPI_Send(&valor, 1, MPI_INT, idAux, 1, MPI_COMM_WORLD);
+MPI_Recv(&otroValor, 1, MPI_INT, idAux, 1, MPI_COMM_WORLD, &estado);
+```
+
+**Si el send se comporta como `Ssend`**, los dos mandan primero y esperan que el otro reciba: **deadlock**, igual que en PMS. **La solución es invertir el orden en uno de los dos:**
+
+```c
+if (id == 0) { valor = 14;
+  MPI_Send(&valor, 1, MPI_INT, 1, 1, MPI_COMM_WORLD);
+  MPI_Recv(&otroValor, 1, MPI_INT, 1, 1, MPI_COMM_WORLD, &estado);
+} else { valor = 25;
+  MPI_Recv(&otroValor, 1, MPI_INT, 0, 1, MPI_COMM_WORLD, &estado);
+  MPI_Send(&valor, 1, MPI_INT, 0, 1, MPI_COMM_WORLD);
+}
+```
+
+### Punto a punto, no bloqueante
+
+```c
+MPI_Isend(void *buf, int cant, MPI_Datatype tipo, int destino, int tag, MPI_Comm com, MPI_Request *req);
+MPI_Irecv(void *buf, int cant, MPI_Datatype tipo, int origen,  int tag, MPI_Comm com, MPI_Request *req);
+MPI_Test(MPI_Request *req, int *flag, MPI_Status *estado);   // ¿terminó? (no bloquea)
+MPI_Wait(MPI_Request *req, MPI_Status *estado);              // bloquea hasta que termine
+```
+
+**Ventaja:** permiten **solapar cómputo con comunicación** y evitan el overhead del buffer. **La contra:** asegurar que todo salga bien queda en manos del programador.
+
+**Pregunta de la teoría: ¿alcanza con cambiar `Send` por `Isend`? No.** Si después del `Isend` el proceso **modifica el buffer** (por ejemplo `dato[i] = 0`), puede pisar el dato **antes de que se haya enviado**, y se rompe la semántica del send. Hay que hacer **`MPI_Wait` antes de tocar el buffer**:
+
+```c
+MPI_Isend(dato, cant, MPI_INT, 1, 1, MPI_COMM_WORLD, &req);
+// trabaja en otra cosa, sin tocar dato
+MPI_Wait(&req, &estado);                     // recién ahora es seguro
+for (i = 0; i < 100; i++) dato[i] = 0;
+```
+
+**Del lado del receptor**, con `Irecv` y `Test` se puede trabajar mientras llega el mensaje:
+
+```c
+MPI_Irecv(dato, 100, MPI_INT, 0, 1, MPI_COMM_WORLD, &req);
+MPI_Test(&req, &flag, &estado);
+while (!flag) { /* trabaja mientras espera */  MPI_Test(&req, &flag, &estado); }
+// procesa los datos
+```
+
+### Consultar mensajes pendientes
+
+- **`MPI_Probe(origen, tag, com, &estado)`**: **bloquea** hasta que llegue un mensaje que coincida, **sin recibirlo**, y te dice su origen, su tag y su tamaño. Sirve para saber **cuánto lugar reservar** antes del `Recv`, o **de quién es** cuando usás comodines.
+- **`MPI_Iprobe(origen, tag, com, &flag, &estado)`**: lo mismo, pero **sin bloquear**. Sirve para **seguir trabajando** si todavía no llegó nada, como el `empty` de los canales.
+
+### Comunicaciones colectivas
+
+**Operan sobre todos los procesos de un comunicador, y todos tienen que llamarlas.**
+
+| Operación | Qué hace |
+|---|---|
+| **`MPI_Barrier(com)`** | Barrera: nadie sigue hasta que todos llegaron |
+| **`MPI_Bcast`** | Un proceso manda **el mismo dato a todos**, incluido él mismo |
+| **`MPI_Reduce`** | Combina los datos de todos con una operación (suma, máximo, …) y deja el resultado **en uno** |
+| **`MPI_Gather` / `Gatherv`** | **Junta** los vectores de todos, en orden, en un proceso. La versión `v` admite tamaños distintos |
+| **`MPI_Scatter` / `Scatterv`** | **Reparte** un vector entre todos, en partes iguales o distintas con `v` |
+
+**¿Por qué usar colectivas?** Son **más simples** y la biblioteca las implementa **eficientemente**, por ejemplo en forma de árbol, en lugar de N − 1 envíos sueltos.
+
+### MPI_Bcast con 8 procesos
+
+<Exam when={["1.er sem. 2024"]} label="Explicar MPI_Bcast con 8 procesos, parámetros y por qué todos deben llamarlo" />
+
+```c
+MPI_Bcast(void *buf, int cantidad, MPI_Datatype tipo, int origen, MPI_Comm comunicador);
+```
+
+**Los parámetros:**
+
+| Parámetro | En el proceso origen | En los demás |
+|---|---|---|
+| `buf` | El dato a **enviar** | Dónde se **recibe** el dato |
+| `cantidad` | Cuántos elementos | Igual: tiene que coincidir |
+| `tipo` | El tipo MPI, por ejemplo `MPI_INT` | Igual |
+| `origen` | **Su propio rank** (el root) | **El rank del que manda**, el mismo en todos |
+| `comunicador` | Sobre qué grupo, por ejemplo `MPI_COMM_WORLD` | El mismo |
+
+**Ejemplo: P0 manda un número a los 8 procesos.**
+
+```c
+int numero;
+MPI_Comm_rank(MPI_COMM_WORLD, &id);
+if (id == 0) numero = 42;                           // solo el origen tiene el valor
+MPI_Bcast(&numero, 1, MPI_INT, 0, MPI_COMM_WORLD);  // TODOS ejecutan esta misma línea
+// acá los 8 procesos tienen numero == 42
+```
+
+**¿Por qué todos tienen que llamarlo, y de forma sincronizada?**
+
+- Es una operación **colectiva**: **no hay un `Recv` aparte**. El mismo `MPI_Bcast` hace de envío en el origen y de recepción en los demás.
+- Si un proceso **no lo llama**, nunca recibe el dato. Y como la implementación es en árbol, **los que dependen de él** para que les llegue tampoco lo reciben: **el programa se cuelga**.
+- **Todos tienen que llamarlo en el mismo orden** respecto de las otras colectivas, y con **el mismo origen, cantidad, tipo y comunicador**. Si no, los mensajes no coinciden.
+- **No es necesariamente una barrera:** el origen puede volver antes de que los otros hayan recibido. Lo que se garantiza es que, al volver, cada proceso tiene el dato.
+
+**¿Cómo lo hace por dentro? En forma de árbol** (es lo que muestra el dibujo de "Paso 1, Paso 2, Paso 3" de la teoría):
+
+<BcastTree />
+
+- **Paso 1:** P0 le manda a P4.
+- **Paso 2:** P0 le manda a P2, y P4 a P6.
+- **Paso 3:** P0 a P1, P2 a P3, P4 a P5 y P6 a P7.
+
+**Son 7 mensajes en log₂ 8 = 3 pasos**, contra **7 pasos** si P0 le mandara a cada uno por separado. En cada paso **se duplica** la cantidad de procesos que tienen el dato. Es la misma lógica que el árbol de la Clase 5.
+
+## Cómo minimizar el overhead de comunicación
+
+La lista con la que cierra la teoría:
+
+- **Maximizar la localidad** de los datos.
+- **Minimizar el volumen** de datos intercambiados y **la cantidad de comunicaciones**. Conviene pocos mensajes grandes antes que muchos chicos: es granularidad gruesa (Clase 5).
+- **Considerar el costo** de cada bloque de datos intercambiado.
+- **Replicar datos** cuando convenga, para no pedirlos.
+- **Solapar cómputo con comunicación**, con `Isend` e `Irecv`.
+- Usar **comunicaciones asincrónicas** cuando se pueda.
+- Usar **colectivas** en lugar de punto a punto.
+
+## Resumen en una línea cada uno
+
+- **Thread:** tiene su PC y su pila, y comparte el espacio de direcciones.
+- **Mutex:** lock y unlock. Puede ser normal, recursive o error check. `trylock` no espera.
+- **Variable condición:** siempre con un mutex. `cond_wait` lo libera mientras duerme. Se usa `while` porque es signal and continue.
+- **Semáforos:** `sem_init`, `sem_wait` (P) y `sem_post` (V).
+- **Monitor en Pthreads:** un mutex por monitor, más variables condición, y cada llamado se reemplaza por su código entre lock y unlock.
+- **MPI:** SPMD. Init, Finalize, size, rank, Send y Recv. Comunicadores y tags.
+- **Isend:** no tocar el buffer hasta el `Wait`. **Probe:** mirar antes de recibir.
+- **Bcast:** todos lo llaman con el mismo origen. Árbol de log₂ p pasos: 3 pasos con 8 procesos.
+
+<Practice question="Escribí con MPI un programa donde P0 tiene un arreglo de 800 enteros, lo reparte entre 8 procesos, cada uno suma su parte, y al final todos conocen la suma total. ¿Qué colectivas usarías y en qué orden? ¿Qué pasa si un proceso no llama a una de ellas?" />

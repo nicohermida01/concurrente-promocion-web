@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-10T12:45:33-03:00",
+  "title": "Design System: Concurrente · Promoción",
+  "extensions": {
+    "colorMeta": {
+      "p1-cobalt": { "role": "secondary", "displayName": "P1 Cobalt" },
+      "p2-signal-red": { "role": "primary", "displayName": "P2 Signal Red" },
+      "p3-green": { "role": "tertiary", "displayName": "P3 Green" },
+      "paper": { "role": "neutral", "displayName": "Timetable Paper" },
+      "ink": { "role": "neutral", "displayName": "Ink" }
+    },
+    "typographyMeta": {
+      "display": { "displayName": "Display", "purpose": "Home hero and station numbers." },
+      "body": { "displayName": "Reading", "purpose": "The reading column." },
+      "code": { "displayName": "Code", "purpose": "Pseudocode only." }
+    },
+    "motion": [
+      { "name": "ease-out", "value": "cubic-bezier(0.16, 1, 0.3, 1)", "purpose": "All arrivals." },
+      { "name": "line-draw", "value": "1700ms, stagger 260ms", "purpose": "Masthead timetable lines." },
+      { "name": "diagram-stage", "value": "650ms per stage, 750ms apart", "purpose": "Butterfly stages on entry." }
+    ],
+    "breakpoints": [
+      { "name": "mobile", "value": "640px" },
+      { "name": "rail-collapse", "value": "960px" },
+      { "name": "margin-lane", "value": "1240px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Exam stamp",
+      "kind": "chip",
+      "refersTo": "exam-chip",
+      "description": "Marks a topic that past exams asked, with the dates.",
+      "html": "<div class=\"ds-stamp\"><span class=\"h\">Tomado en</span><span class=\"c\">oct-22</span><span class=\"c\">abr-23</span></div>",
+      "css": ".ds-stamp{display:inline-flex;gap:.4rem;align-items:baseline;border-top:2px solid #d7362b;padding-top:.35rem;font-family:'Archivo Variable',sans-serif}.ds-stamp .h{font-stretch:70%;font-weight:800;text-transform:uppercase;letter-spacing:.06em;font-size:.74rem;color:#d7362b}.ds-stamp .c{font-stretch:78%;font-weight:700;font-size:.8rem;background:#d7362b;color:#f2f4ef;padding:.05rem .38rem;border-radius:2px}"
+    }
+  ],
+  "narrative": {
+    "northStar": "Concurrency is a timetable",
+    "overview": "A Marey graphic timetable frames every class: processes are train lines over a time grid. The world owns the frame; the reading column stays calm.",
+    "keyCharacteristics": ["time-grid paper", "hairline rules with ink openers", "condensed grotesk frame, serif reading", "colour means a process"],
+    "rules": [{ "name": "The Branch Rule", "body": "Every saturated colour is a process line or a state.", "section": "colors" }],
+    "dos": ["Draw each class masthead as a timetable of its mechanism."],
+    "donts": ["Don't add decorative colour, cards, kickers or shadows."]
+  }
+}

@@ -1,0 +1,383 @@
+---
+numero: 10
+titulo: Programación paralela y métricas
+teoria: Teoría 10
+resumen: Clasificación de arquitecturas, por espacio de direcciones, Flynn y redes de interconexión. Diseño de algoritmos paralelos, con descomposición, aglomeración y mapeo. Speedup, eficiencia, rangos y Amdahl, con los ejercicios de S = p − 1 contra S = p / 2. Producto de matrices con un procesador más lento, resuelto. Paradigmas de programación paralela, con paralelismo recursivo y divide & conquer.
+tomado: ["ago-22", "mar-23", "abr-23", "jun-23", "sep-23", "oct-23", "dic-24"]
+---
+import Exam from '../../components/Exam.astro';
+import Note from '../../components/Note.astro';
+import Practice from '../../components/Practice.astro';
+import SpeedupCurves from '../../components/SpeedupCurves.astro';
+
+**La idea de toda esta clase:** paralelizar es **usar varios procesadores para resolver un problema en menos tiempo**. Acá vemos sobre qué arquitecturas se hace, cómo se diseña un algoritmo paralelo y **cómo se mide si valió la pena**.
+
+Es **la métrica más tomada de toda la materia**:
+
+- **Speedup y eficiencia**: definirlos, decir qué miden, dar su rango y un ejemplo. Salió en **seis fechas** (mar-23, abr-23, jun-23, sep-23, oct-23, dic-24).
+- **Comparar S = p − 1 contra S = p / 2** (jun-23), o **S = p − 5 contra S = p / 2** (oct-23).
+- **Amdahl:** 1000 unidades de tiempo, 80 % paralelizable (jun-23).
+- **Producto de matrices** con 8 procesadores y uno más lento (abr-23).
+- **Paralelismo recursivo y divide & conquer** aplicado a ordenar un arreglo (ago-22, oct-23).
+
+## Arquitecturas paralelas
+
+Hay cuatro formas de clasificarlas: por el **espacio de direcciones**, por la **granularidad**, por el **mecanismo de control** (Flynn) y por la **red de interconexión**.
+
+### Por el espacio de direcciones
+
+| | Memoria compartida | Memoria distribuida |
+|---|---|---|
+| Cómo interactúan | Modificando datos **en la memoria común** | **Solo por pasaje de mensajes** |
+| Variantes | **UMA**: todos acceden en el mismo tiempo, con bus o crossbar (SMP). **NUMA**: el acceso es más lento a la memoria "lejana" y escala a más procesadores | **Multicomputadores** (fuertemente acoplados), memoria compartida distribuida, **clusters**, **redes** (débilmente acopladas) |
+| Problema típico | **Consistencia** de las cachés y sincronización | Costo de comunicación |
+| Ejemplos | Multicore, GPU | Cluster, red de máquinas |
+
+### Por el mecanismo de control: taxonomía de Flynn (1972)
+
+Se basa en **cuántos flujos de instrucciones y cuántos de datos** hay.
+
+| Clase | Instrucciones | Datos | Cómo es | Ejemplo |
+|---|---|---|---|---|
+| **SISD** | Una | Uno | Secuencial y determinística | Un uniprocesador clásico |
+| **SIMD** | **Una** | **Muchos** | Procesadores idénticos y simples ejecutan **la misma instrucción sobre datos distintos**, en sincronía. Se pueden apagar algunos | Procesamiento de imágenes, array processors (CM-2, Illiac IV) |
+| **MISD** | Muchas | Uno | Instrucciones distintas sobre **el mismo dato**, en lockstep. No son de propósito general | Varios filtros sobre una misma señal, varios algoritmos para romper el mismo mensaje cifrado |
+| **MIMD** | **Muchas** | **Muchos** | Cada procesador ejecuta **su propio programa a su ritmo**, con memoria compartida o distribuida | Multicores, clusters |
+
+**MIMD se subdivide en:**
+
+- **MPMD** (Multiple Program Multiple Data): cada procesador ejecuta **un programa distinto**.
+- **SPMD** (Single Program Multiple Data): **un solo programa**, y cada procesador ejecuta su copia sobre sus datos. Es **el modelo de MPI** (Clase 9).
+
+### Por la red de interconexión
+
+- **Redes estáticas:** links **punto a punto**, típicas de pasaje de mensajes. Arreglo lineal, anillo, estrella, árbol, completamente conectada, mesh, toro, **hipercubo** (de dimensión d, con p = 2^d procesadores).
+- **Redes dinámicas:** construidas con **switches**, típicas de memoria compartida. Bus, crossbar, multistage, árbol dinámico.
+
+El diseño depende del ancho de banda, del tiempo de startup, de la topología, del costo, etc.
+
+## Diseño de algoritmos paralelos
+
+**La mejor solución paralela puede ser totalmente distinta de la secuencial.** Conviene un enfoque metódico: primero se piensan los aspectos **independientes de la máquina**, como la concurrencia, y después los **específicos**.
+
+**¿Por qué es difícil programar en paralelo?**
+
+- Hay que decidir la **granularidad** óptima de las tareas.
+- Hay que **mapear** tareas y datos a los procesadores, de forma estática o dinámica.
+- Hay que manejar **comunicación y sincronización**.
+- Hay que asegurar la **corrección**, sin deadlocks ni desbalances.
+- También importan la **tolerancia a fallos**, la **heterogeneidad**, la **escalabilidad** y el **consumo energético**.
+
+**Los pasos fundamentales son descomponer en tareas y mapearlas a procesadores.**
+
+### Descomposición en tareas
+
+Primero se busca **muchas tareas chicas** (grano fino), para tener la mayor flexibilidad. Después se pueden juntar.
+
+- **Descomposición de datos (o de dominio):** se **dividen los datos**, muchas veces en partes iguales, y a cada parte se le asocia su cómputo. Si una operación necesita datos de varias partes, hay **comunicación**. Es **paralelismo de datos**: el mismo código sobre datos distintos.
+- **Descomposición funcional:** se **divide el cómputo** en tareas disjuntas y después se ven los datos. Es **paralelismo funcional**: código distinto. Además sirve para estructurar programas complejos.
+
+### Aglomeración
+
+El algoritmo hasta acá es abstracto. Esta etapa lo adapta a una **máquina real**: ¿conviene **juntar tareas** en otras más grandes? ¿Conviene **replicar** datos o cómputo? Tiene tres objetivos que a veces chocan:
+
+1. **Aumentar la granularidad**, para tener menos comunicaciones.
+2. **Preservar la flexibilidad**: si juntás demasiado, perdés escalabilidad.
+3. **Reducir el costo de ingeniería de software**, reusando lo que ya existe.
+
+**Características de las tareas que impactan en la performance:** cómo se generan (estática o dinámicamente), su tamaño, si se conoce ese tamaño de antemano, y el volumen de datos de cada una.
+
+### Mapeo de tareas a procesadores
+
+**Decidir dónde ejecuta cada tarea.** El objetivo es **minimizar el tiempo**, con dos estrategias que **chocan**:
+
+- poner tareas **concurrentes en procesadores distintos**, para tener más concurrencia;
+- poner tareas que **se comunican mucho en el mismo procesador**, para tener más localidad.
+
+**El problema es NP-completo** en general, así que se usan heurísticas. Los criterios:
+
+1. Mapear **tareas independientes a procesadores distintos**.
+2. Dar prioridad a las tareas del **camino crítico**.
+3. Poner las tareas que **interactúan mucho en el mismo procesador**.
+
+El criterio 3 puede llevarte a **no paralelizar**. Hay que buscar el equilibrio: **el mapeo determina la eficiencia del algoritmo**.
+
+## Métricas: speedup y eficiencia
+
+<Exam when={["mar-23", "abr-23", "jun-23", "sep-23", "oct-23", "dic-24"]} label="Definir, qué miden, rango y ejemplo" />
+
+### Speedup (S)
+
+```text
+S = Ts / Tp
+```
+
+- **Ts:** el tiempo del **mejor algoritmo secuencial conocido**, no el del algoritmo paralelo corrido en 1 procesador.
+- **Tp:** el tiempo del **algoritmo paralelo** con p procesadores.
+
+**¿Qué mide?** **Cuántas veces más rápido** es resolver el problema en paralelo que en forma secuencial. Es **la ganancia** de paralelizar.
+
+**Speedup óptimo:** depende de la arquitectura.
+
+- En una arquitectura **homogénea**, con p procesadores iguales, **S óptimo = p**.
+- En una **heterogénea**: **S óptimo = (suma de la potencia de cálculo de todos) / (potencia del mejor)**.
+
+**Rango:** en general **entre 0 y S óptimo**.
+
+| Tipo | Cuándo |
+|---|---|
+| **Lineal o perfecto** | S = p. Raro en la práctica |
+| **Sublineal** | S < p. Lo habitual, por el overhead de comunicación, sincronización y desbalance |
+| **Superlineal** | S > p. Puede pasar, por ejemplo porque con p procesadores **los datos entran en las cachés** y cada uno accede más rápido |
+
+### Eficiencia (E)
+
+```text
+E = S / S óptimo          (en una arquitectura homogénea: E = S / p)
+```
+
+**¿Qué mide?** **La fracción del tiempo en que los procesadores hacen trabajo útil.** Es qué tan bien se aprovechan los procesadores.
+
+**Rango:** **entre 0 y 1**. E = 1 corresponde al speedup perfecto.
+
+**Ejemplo:** un algoritmo secuencial tarda 100 s y con 4 procesadores tarda 30 s. Entonces S = 100 / 30 ≈ 3,33 y E = 3,33 / 4 ≈ 0,83. Los procesadores trabajan útilmente el 83 % del tiempo.
+
+### S = p − 1 contra S = p / 2
+
+**Pregunta de jun-23:** dos paralelizaciones del mismo problema tienen speedup S = p − 1 y S = p / 2. ¿Cuál es más eficiente al crecer p?
+
+**Se responde con la eficiencia:**
+
+```text
+E₁ = (p − 1) / p = 1 − 1/p      →  tiende a 1 cuando p crece
+E₂ = (p / 2) / p = 1/2          →  constante, siempre 0,5
+```
+
+**S = p − 1 es más eficiente**, y cuanto más crece p, mejor: su eficiencia **se acerca a 1**, mientras que la otra **se queda en 0,5**, desperdiciando la mitad de los procesadores. De hecho, p − 1 ≥ p / 2 para todo p ≥ 2.
+
+**La variante de oct-23: S = p − 5 contra S = p / 2, para p > 5.**
+
+```text
+E₁ = (p − 5) / p = 1 − 5/p      →  tiende a 1
+E₂ = 1/2                        →  constante
+p − 5 = p / 2  ⇔  p = 10
+```
+
+- **Para 5 < p < 10, S = p / 2 es mejor.** Por ejemplo, con p = 6 da S₁ = 1 contra S₂ = 3.
+- **En p = 10 empatan**: S = 5 y E = 0,5.
+- **Para p > 10, S = p − 5 es mejor**, y al crecer p su eficiencia tiende a 1 mientras la otra queda en 0,5.
+
+**Respuesta:** al crecer la cantidad de procesadores, **la de p − 5 se comporta más eficientemente**, aunque con pocos procesadores (menos de 10) gana la otra. **Justificá siempre con E = S / p**, y mencioná el punto de cruce.
+
+<SpeedupCurves />
+
+### Ley de Amdahl
+
+**El problema:** casi ningún programa es 100 % paralelizable. Si una **fracción f** del tiempo es **secuencial** (no se puede paralelizar), por más procesadores que pongas esa parte tarda lo mismo.
+
+```text
+Tp = f·Ts + (1 − f)·Ts / p
+
+S  = 1 / (f + (1 − f)/p)    ≤    1 / f      (cuando p → ∞)
+```
+
+**Pregunta de jun-23:** un algoritmo secuencial tarda **1000 unidades**, y el **80 %** es paralelizable. ¿Cuál es el límite de mejora?
+
+- Parte secuencial: 20 % de 1000 = **200 unidades**, que no se pueden reducir.
+- Parte paralelizable: 800 unidades, que con infinitos procesadores tienden a 0.
+- **Tiempo mínimo = 200**, así que el **speedup máximo es 1000 / 200 = 5**.
+
+Por más procesadores que agregues, **nunca va a ser más de 5 veces más rápido**. Por ejemplo, con 8 procesadores: Tp = 200 + 800 / 8 = 300, y S = 3,33.
+
+### Factores que limitan el speedup
+
+- Mucho **código secuencial** (Amdahl).
+- Mucha **entrada/salida** respecto del cómputo.
+- Un **algoritmo no adecuado**, que hay que rediseñar.
+- **Contención de memoria**, que se arregla mejorando la localidad.
+- El **tamaño del problema**: puede ser chico, o fijo y no crecer con p.
+- **Desbalance de carga**, que deja procesadores ociosos esperando.
+- **Overhead paralelo**: crear procesos, sincronizar, comunicar.
+
+### Escalabilidad
+
+Es la capacidad de **usar eficientemente cada vez más procesadores**. **No se puede extrapolar** desde pruebas chicas:
+
+- Con **pocos datos**, los resultados están distorsionados por la **localidad** (todo entra en caché).
+- Con **pocos procesadores**, no aparecen los costos de la **distancia entre procesadores** ni la caída del ancho de banda efectivo.
+
+## El ejercicio de abr-23: producto de matrices
+
+<Exam when={["abr-23"]} label="Matrices de 512 con P = 8 y un procesador 3 veces más lento" />
+
+```text
+process worker[w = 1 to P] {              # strips en paralelo: P strips de n/P filas
+  int first = (w-1) * n/P;                # primera fila del strip
+  int last  = first + n/P - 1;            # última fila del strip
+  for [i = first to last] {
+    for [j = 0 to n-1] {
+      c[i,j] = 0.0;
+      for [k = 0 to n-1]
+        c[i,j] = c[i,j] + a[i,k]*b[k,j];
+    }
+  }
+}
+```
+
+**Datos:** n = 512, P = 8, y cada procesador ejecuta un proceso. **No se cuentan las asignaciones ni los incrementos de los `for`.**
+
+### a) Asignaciones, sumas y productos
+
+**Secuencial (P = 1):**
+
+- **Asignaciones:** `c[i,j] = 0.0` se hace n² veces, y `c[i,j] = c[i,j] + …` se hace n³ veces: **n² + n³ = 262.144 + 134.217.728 = 134.479.872**.
+- **Sumas:** una por iteración del loop interno: **n³ = 134.217.728**.
+- **Productos:** igual: **n³ = 134.217.728**.
+
+**Cada procesador con P = 8** tiene n / P = **64 filas**:
+
+- **Asignaciones:** 64·512 + 64·512·512 = 32.768 + 16.777.216 = **16.809.984**.
+- **Sumas:** 64·512·512 = **16.777.216**.
+- **Productos:** **16.777.216**.
+
+### b) ¿Cuánto tarda si P8 es 3 veces más lento?
+
+<Note kind="warn">
+En la recopilación, el enunciado dice "tiempos de asignación 1, de suma y de producto 3" y parece que se perdió un número. Tomo **asignación = 1, suma = 2 y producto = 3**, como en el ejercicio de la teoría. Vas a ver que **el speedup no depende de esos valores**.
+</Note>
+
+**Tiempo de un procesador rápido (P1 a P7):**
+
+```text
+16.809.984 · 1  +  16.777.216 · 2  +  16.777.216 · 3  =  100.696.064
+```
+
+**P8 es 3 veces más lento:** 3 · 100.696.064 = **302.088.192**.
+
+**El tiempo total concurrente es el del más lento** (todos tienen que terminar): **Tp = 302.088.192**. Es lo que muestra el horario de la cabecera: P1 a P7 terminan y **se quedan esperando** a P8.
+
+### c) Speedup
+
+```text
+Ts = tiempo secuencial en un procesador rápido = 8 · 100.696.064 = 805.568.512
+S  = Ts / Tp = 805.568.512 / 302.088.192 = 8/3 ≈ 2,67
+```
+
+**Fijate por qué da 8/3 sin importar los costos:** el trabajo secuencial son 8 partes iguales, y el procesador más lento tarda 3 partes.
+
+**Eficiencia:** el speedup óptimo de esta arquitectura heterogénea es 7 + 1/3 ≈ **7,33** (siete procesadores normales más uno que rinde un tercio). Entonces **E = 2,67 / 7,33 ≈ 0,36**: se aprovecha solo el 36 % de la potencia.
+
+### d) ¿Cómo mejorar el speedup?
+
+**Balanceando la carga según la velocidad:** darle a P8 **un tercio de las filas** que a los demás.
+
+```text
+7x + x/3 = 512   →   x ≈ 69,8
+P1..P7: 70 filas cada uno (490)  ·  P8: 22 filas  (total 512)
+```
+
+- Los rápidos tardan 70 unidades de fila, y P8 tarda 22 · 3 = 66. Ahora **el máximo es 70**.
+- **S = 512 / 70 ≈ 7,31**, casi el óptimo de 7,33, con **E ≈ 0,997**.
+
+**Otra opción:** asignación **dinámica** (manager/worker o bag of tasks): cada procesador pide filas cuando termina, y la carga se balancea sola.
+
+**El ejercicio de la teoría** es el mismo con n = 120, asignación 1, suma 2, producto 3 y P8 **2 veces** más lento. Cada procesador hace 15 filas: 1800 + 216.000 = 217.800 asignaciones, y 216.000 sumas y productos. Un procesador normal tarda 1.297.800 y P8 tarda 2.595.600. **S = 8 / 2 = 4.**
+
+## Paradigmas de programación paralela
+
+**Paradigma:** una clase de algoritmos que resuelven problemas distintos pero tienen **la misma estructura de control**. Para cada uno se puede escribir un **esqueleto**, y los patrones de comunicación se repiten.
+
+| Paradigma | Cómo es |
+|---|---|
+| **Cliente/servidor** | El dominante en distribuido. El servidor espera pedidos de muchos clientes, con comunicación bidireccional (RPC, rendezvous, monitores) |
+| **Master/worker** (master/slave) | El master reparte datos y junta resultados. Puede ser un **cuello de botella** si las tareas son muy chicas. Las iteraciones pueden ser dependientes o independientes, y el reparto estático o **dinámico, bajo demanda** |
+| **Pipeline y algoritmos sistólicos** | El problema es una secuencia de etapas y el stream de datos pasa por ellas. Se mapea natural a un arreglo lineal de procesadores |
+| **Divide & conquer** | Paralelismo **recursivo** |
+| **SPMD** | Un solo programa y cada nodo trabaja sobre su porción de datos. Paralelismo **iterativo** |
+
+### Paralelismo recursivo y divide & conquer
+
+<Exam when={["ago-22", "oct-23"]} label="Relación con divide & conquer y aplicación a ordenar un arreglo" />
+
+**Divide & conquer:**
+
+1. **Dividir** el problema y los datos en subproblemas más chicos, repetidamente.
+2. **Conquistar:** resolver cada subproblema **de forma independiente**, muchas veces recursivamente.
+3. **Combinar** las soluciones en la solución global.
+
+**La relación con el paralelismo recursivo:** como los subproblemas son **independientes**, **los llamados recursivos se pueden ejecutar en paralelo**. Eso es el **paralelismo recursivo**: cada proceso recibe una porción de datos; si es chica, la resuelve, y si no, **crea procesos hijos** y les reparte los datos. La subdivisión del problema **se corresponde con la distribución entre procesadores**, armando un árbol de procesos.
+
+**Aplicado a ordenar un arreglo: mergesort paralelo.**
+
+```text
+procedure mergesort(int a[], int lo, int hi) {
+  if (hi - lo < UMBRAL) ordenar a[lo..hi] secuencialmente;      # caso base
+  else {
+    int mid = (lo + hi) / 2;
+    co mergesort(a, lo, mid)                                   # las dos mitades
+    // mergesort(a, mid+1, hi)                                 # son independientes: en paralelo
+    oc;
+    merge(a, lo, mid, hi);                                     # combinar
+  }
+}
+```
+
+- **Dividir:** partir el arreglo en dos mitades.
+- **Conquistar:** **ordenar cada mitad en paralelo**, en forma recursiva.
+- **Combinar:** **mezclar** las dos mitades ordenadas. Es el `Merge` de la Clase 5: con mensajes, es justamente la **red de ordenación** de Merges.
+- **El `UMBRAL` es la granularidad:** si se siguiera partiendo hasta 1 elemento, el overhead de crear procesos superaría la ganancia. Por debajo del umbral conviene ordenar secuencialmente.
+- Con quicksort es igual, pero el trabajo está en dividir (particionar) y combinar es trivial.
+
+### Ejemplo de la teoría: la cuadratura adaptiva
+
+**Problema:** aproximar la integral de f entre a y b.
+
+- **Secuencial, trapecios:** sumar el área de muchos trapecios de ancho dx.
+- **Recursiva y adaptiva:** calcular el área de [a, b] con un trapecio, y con dos trapecios en [a, m] y [m, b]. **Si la diferencia es mayor que ε**, repetir en cada mitad.
+
+```text
+double quad(double l, double r, double fl, double fr, double area) {
+  double m = (l + r) / 2, fm = f(m);
+  double larea = (fl + fm) * (m - l) / 2;
+  double rarea = (fm + fr) * (r - m) / 2;
+  if (abs((larea + rarea) - area) > e) {
+    co larea = quad(l, m, fl, fm, larea)          # los dos llamados son independientes:
+    // rarea = quad(m, r, fm, fr, rarea)          # se ejecutan en paralelo
+    oc;
+  }
+  return larea + rarea;
+}
+# uso: area = quad(a, b, f(a), f(b), (f(a) + f(b)) * (b - a) / 2);
+```
+
+### SPMD: paralelismo iterativo
+
+Hay **un solo programa**, y cada nodo lo ejecuta sobre **su porción del dominio**. Con condicionales, cada nodo toma caminos distintos. Tiene dos fases:
+
+1. **Distribuir los datos**: la carga es proporcional a lo que le toca a cada uno. Es difícil con cómputos irregulares o máquinas heterogéneas.
+2. **Convertir el programa** secuencial a SPMD.
+
+**Ejemplo: producto de matrices.** Cada `c[i,j]` es un producto interno **independiente**: es *embarrassingly parallel*. Se puede paralelizar de varias formas:
+
+| Por | Código | Procesos |
+|---|---|---|
+| **Fila** | `co [i = 1 to n] { for j … for k … }` | n |
+| **Columna** | `co [j = 1 to n] { for i … for k … }` | n |
+| **Celda** | `co [i = 1 to n, j = 1 to n] { for k … }` | n² |
+| **Strips** (cuando hay P < n procesadores) | `process worker[w = 1 to P]`, con n/P filas cada uno | P |
+
+**El tamaño óptimo del strip** es un balance entre el **costo de procesamiento** y el **costo de comunicación**: es la granularidad otra vez.
+
+## Resumen en una línea cada uno
+
+- **Flynn:** SISD, SIMD (la misma instrucción sobre muchos datos), MISD (hipotética) y MIMD, que se divide en MPMD y SPMD.
+- **Memoria compartida:** UMA o NUMA, y hay que cuidar la consistencia. **Distribuida:** solo mensajes.
+- **Diseño:** descomponer (por datos o funcional), aglomerar (granularidad) y mapear, que es NP-completo.
+- **Speedup S = Ts / Tp:** cuánto más rápido. Va de 0 a S óptimo (p si es homogénea). Puede ser lineal, sublineal o superlineal.
+- **Eficiencia E = S / S óptimo:** qué fracción del tiempo los procesadores trabajan útilmente. Va de 0 a 1.
+- **p − 1 contra p / 2:** las eficiencias son 1 − 1/p y 0,5, así que gana p − 1. **p − 5 contra p / 2:** se cruzan en p = 10.
+- **Amdahl:** S ≤ 1 / f. Con 80 % paralelizable, como máximo 5.
+- **Matrices con P8 3 veces más lento:** S = 8/3. Balanceando 70 y 22 filas, S ≈ 7,31.
+- **Divide & conquer:** los llamados recursivos son independientes, así que van en paralelo. Mergesort con `co` y un umbral de granularidad.
+
+<Practice question="Un algoritmo secuencial tarda 2000 unidades y el 90 % es paralelizable. ¿Cuál es el speedup máximo? ¿Cuánto da S y E con 10 procesadores? Si otra solución tiene S = p − 2, ¿cuál conviene con 10 procesadores y cuál con 100?" />

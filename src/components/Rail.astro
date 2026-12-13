@@ -1,0 +1,304 @@
+---
+/**
+ * The line diagram: ten stations, one per class. On a class page, the current station
+ * opens into its sections, and a train marks the section being read.
+ */
+import { estaciones, pad, slugFor } from '../data/estaciones';
+
+interface Props {
+  current?: number;
+  available: number[];
+  sections?: { slug: string; text: string }[];
+}
+const { current, available, sections = [] } = Astro.props;
+---
+<nav class="rail" aria-label="Clases">
+  <a class="brand frame-type" href="/" transition:name="brand">
+    <span class="brand-top">Concurrente</span>
+    <span class="brand-sub">Promoción · UNLP</span>
+  </a>
+
+  <ol class="line">
+    {estaciones.map((e) => {
+      const isCurrent = e.numero === current;
+      const ready = available.includes(e.numero);
+      return (
+        <li class:list={['stop', { 'is-current': isCurrent, 'is-ready': ready, 'is-past': current !== undefined && e.numero < current }]}>
+          {ready ? (
+            <a href={`/clases/${slugFor(e.numero)}/`} aria-current={isCurrent ? 'page' : undefined}>
+              <span class="num">{pad(e.numero)}</span>
+              <span class="tema">{e.tema}</span>
+            </a>
+          ) : (
+            <span class="pending">
+              <span class="num">{pad(e.numero)}</span>
+              <span class="tema">{e.tema}</span>
+            </span>
+          )}
+          {isCurrent && sections.length > 0 && (
+            <div class="toc" data-toc>
+              <span class="toc-train" data-toc-train aria-hidden="true"></span>
+              <ol>
+                {sections.map((s) => (
+                  <li><a href={`#${s.slug}`}>{s.text}</a></li>
+                ))}
+              </ol>
+            </div>
+          )}
+        </li>
+      );
+    })}
+  </ol>
+</nav>
+
+<style>
+  .rail {
+    position: sticky;
+    top: 0;
+    height: 100vh;
+    overflow-y: auto;
+    padding: 1.6rem 1.1rem 2rem 1.4rem;
+    border-right: 1px solid var(--grid-strong);
+    background: color-mix(in srgb, var(--paper) 88%, var(--paper-deep));
+    scrollbar-width: thin;
+  }
+  .brand {
+    display: block;
+    text-decoration: none;
+    color: var(--ink);
+    margin-bottom: 1.8rem;
+    border-top: 3px solid var(--ink);
+    padding-top: 0.45rem;
+  }
+  .brand-top {
+    display: block;
+    font-weight: 850;
+    font-size: 1.45rem;
+    text-transform: uppercase;
+    line-height: 1;
+    letter-spacing: 0.01em;
+  }
+  .brand-sub {
+    display: block;
+    font-size: 0.78rem;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--p2);
+    margin-top: 0.25rem;
+  }
+
+  .line {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+    position: relative;
+    font-family: var(--face-frame);
+    font-stretch: 80%;
+  }
+  /* the track */
+  .line::before {
+    content: '';
+    position: absolute;
+    left: 0.55rem;
+    top: 0.6rem;
+    bottom: 0.6rem;
+    width: 3px;
+    background: repeating-linear-gradient(to bottom, var(--grid-strong) 0 5px, transparent 5px 9px);
+  }
+  .stop {
+    position: relative;
+    padding-left: 1.85rem;
+  }
+  .stop + .stop {
+    margin-top: 0.35rem;
+  }
+  /* solid track segment through the classes that exist */
+  .stop.is-ready::after {
+    content: '';
+    position: absolute;
+    left: 0.55rem;
+    top: 0.6rem;
+    height: calc(100% + 0.35rem);
+    width: 3px;
+    background: var(--ink);
+  }
+  .stop.is-ready:has(+ .stop:not(.is-ready))::after {
+    height: 0;
+  }
+  .stop::before {
+    content: '';
+    position: absolute;
+    left: 0.25rem;
+    top: 0.3rem;
+    width: 0.65rem;
+    height: 0.65rem;
+    border-radius: 50%;
+    border: 2px solid var(--grid-strong);
+    background: var(--paper);
+    z-index: 1;
+    transition: transform 200ms var(--ease-out), background-color 200ms var(--ease-out);
+  }
+  .stop.is-ready::before {
+    border-color: var(--ink);
+  }
+  .stop.is-current::before {
+    background: var(--p2);
+    border-color: var(--p2);
+    transform: scale(1.35);
+  }
+  .stop a,
+  .pending {
+    display: flex;
+    gap: 0.5rem;
+    align-items: baseline;
+    text-decoration: none;
+    color: var(--ink);
+    line-height: 1.2;
+    padding: 0.12rem 0;
+  }
+  .pending {
+    color: color-mix(in srgb, var(--ink-soft) 80%, var(--paper));
+  }
+  .num {
+    font-weight: 800;
+    font-variant-numeric: tabular-nums;
+    font-size: 0.86rem;
+    min-width: 1.4rem;
+  }
+  .tema {
+    font-size: 0.9rem;
+    font-weight: 550;
+  }
+  .stop a:hover .tema {
+    text-decoration: underline;
+    text-decoration-color: var(--p1);
+    text-underline-offset: 0.2em;
+  }
+  .stop a:hover ~ *,
+  .stop:has(> a:hover)::before {
+    transform: scale(1.25);
+  }
+  .is-current > a .tema {
+    font-weight: 750;
+  }
+
+  .toc {
+    position: relative;
+    margin: 0.65rem 0 0.9rem;
+    padding-left: 0.85rem;
+    border-left: 1px solid var(--grid-strong);
+  }
+  .toc ol {
+    list-style: none;
+    margin: 0;
+    padding: 0;
+  }
+  .toc li + li {
+    margin-top: 0.15rem;
+  }
+  .toc a {
+    display: block;
+    font-size: 0.82rem;
+    font-stretch: 86%;
+    font-weight: 500;
+    color: var(--ink-soft);
+    padding: 0.18rem 0;
+    transition: color 150ms var(--ease-out);
+  }
+  .toc a.is-past {
+    color: var(--ink);
+  }
+  .toc a[aria-current] {
+    color: var(--p2);
+    font-weight: 750;
+  }
+  .toc-train {
+    position: absolute;
+    left: -5px;
+    top: 0;
+    width: 9px;
+    height: 9px;
+    margin-top: -4.5px;
+    border-radius: 50%;
+    background: var(--p2);
+    box-shadow: 0 0 0 3px var(--paper);
+    opacity: 0;
+    transition: transform 380ms var(--ease-out), opacity 200ms linear;
+  }
+
+  @media (max-width: 959px) {
+    .rail {
+      position: static;
+      height: auto;
+      border-right: 0;
+      border-bottom: 1px solid var(--grid-strong);
+      padding: 1rem 1.1rem;
+      display: flex;
+      align-items: center;
+      gap: 1rem;
+      overflow-x: auto;
+    }
+    .brand {
+      margin: 0;
+      flex: none;
+    }
+    .brand-top {
+      font-size: 1.15rem;
+    }
+    .line {
+      display: flex;
+      gap: 0.2rem;
+    }
+    .line::before {
+      left: 0.6rem;
+      right: 0.6rem;
+      top: 50%;
+      bottom: auto;
+      width: auto;
+      height: 3px;
+      background: repeating-linear-gradient(to right, var(--grid-strong) 0 5px, transparent 5px 9px);
+    }
+    .stop,
+    .stop + .stop {
+      padding: 0;
+      margin: 0;
+    }
+    .stop::before,
+    .stop.is-ready::after,
+    .tema,
+    .toc {
+      display: none;
+    }
+    .stop a,
+    .pending {
+      position: relative;
+      z-index: 1;
+      background: var(--paper);
+      border: 2px solid var(--grid-strong);
+      border-radius: 50%;
+      width: 2.1rem;
+      height: 2.1rem;
+      align-items: center;
+      justify-content: center;
+      padding: 0;
+    }
+    .stop.is-ready a {
+      border-color: var(--ink);
+    }
+    .stop.is-current a {
+      background: var(--p2);
+      border-color: var(--p2);
+      color: var(--paper);
+    }
+    .num {
+      min-width: 0;
+      font-size: 0.8rem;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .toc-train {
+      transition: opacity 200ms linear;
+    }
+  }
+</style>

@@ -1,0 +1,71 @@
+---
+/** Resource-allocation graph for the printer/scanner deadlock. Arrows appear in the order of the four steps. */
+---
+<figure class="deadlock diagram" data-reveal>
+  <svg viewBox="0 0 520 250" role="img" aria-labelledby="dl-title dl-desc">
+    <title id="dl-title">Grafo de espera del deadlock</title>
+    <desc id="dl-desc">P1 tiene A y pide B; P2 tiene B y pide A. Las cuatro flechas forman un ciclo.</desc>
+    <defs>
+      <marker id="dl-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="context-stroke" />
+      </marker>
+    </defs>
+
+    <path class="edge hold e1" d="M150,62 L108,62" marker-end="url(#dl-arrow)" />
+    <path class="edge hold e2" d="M370,188 L412,188" marker-end="url(#dl-arrow)" />
+    <path class="edge want e3" d="M110,88 C180,170 280,190 320,189" marker-end="url(#dl-arrow)" />
+    <path class="edge want e4" d="M410,162 C340,80 240,62 200,62" marker-end="url(#dl-arrow)" />
+
+    <g class="node proc"><circle cx="84" cy="62" r="24" /><text x="84" y="67">P1</text></g>
+    <g class="node proc"><circle cx="436" cy="188" r="24" /><text x="436" y="193">P2</text></g>
+    <g class="node res"><rect x="150" y="40" width="44" height="44" /><text x="172" y="67">A</text></g>
+    <g class="node res"><rect x="326" y="166" width="44" height="44" /><text x="348" y="193">B</text></g>
+
+    <g class="legend">
+      <line x1="24" y1="236" x2="54" y2="236" class="hold-line" /><text x="62" y="240">tiene el recurso</text>
+      <line x1="200" y1="236" x2="230" y2="236" class="want-line" /><text x="238" y="240">espera el recurso</text>
+    </g>
+  </svg>
+  <figcaption>Cada flecha es uno de los pasos. Cuando aparece la cuarta, el ciclo se cierra y nadie puede avanzar.</figcaption>
+</figure>
+
+<style>
+  .deadlock { margin: 2em 0 !important; max-width: 34rem; }
+  svg { display: block; width: 100%; height: auto; font-family: var(--face-frame); }
+  .edge { fill: none; stroke-width: 2.6; stroke-linecap: round; }
+  .hold { stroke: var(--ink); }
+  .want { stroke: var(--p2); }
+  .proc circle { fill: var(--paper); stroke: var(--ink); stroke-width: 2.5; }
+  .res rect { fill: var(--ink); }
+  .node text { text-anchor: middle; font-weight: 800; font-size: 17px; font-stretch: 75%; }
+  .proc text { fill: var(--ink); }
+  .res text { fill: var(--paper); }
+  .legend text { font-size: 12.5px; fill: var(--ink-soft); font-stretch: 85%; }
+  .hold-line { stroke: var(--ink); stroke-width: 2.6; }
+  .want-line { stroke: var(--p2); stroke-width: 2.6; stroke-dasharray: 5 4; }
+  .want { stroke-dasharray: 7 5; }
+  figcaption { font-family: var(--face-frame); font-stretch: 85%; font-size: 0.84rem; color: var(--ink-soft); }
+
+  :global(html.js) .diagram:not(.in-view) .edge { opacity: 0; }
+  .edge { transition: opacity 500ms var(--ease-out); }
+  .e1 { transition-delay: 100ms; }
+  .e2 { transition-delay: 600ms; }
+  .e3 { transition-delay: 1100ms; }
+  .e4 { transition-delay: 1600ms; }
+  .in-view .want {
+    animation: march 1.2s linear infinite 2.2s;
+  }
+  .in-view .proc circle {
+    animation: stuck 2.4s var(--ease-out) infinite 2.2s;
+  }
+  @keyframes march { to { stroke-dashoffset: -24; } }
+  @keyframes stuck {
+    0%, 100% { stroke: var(--ink); }
+    50% { stroke: var(--p2); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .edge { transition-delay: 0ms !important; }
+    .in-view .want, .in-view .proc circle { animation: none; }
+    .proc circle { stroke: var(--p2); }
+  }
+</style>

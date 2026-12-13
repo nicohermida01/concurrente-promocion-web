@@ -1,0 +1,50 @@
+---
+/** A token ring of helper processes; the token travels around and the helper holding it may let its user in. */
+const n = 6;
+const R = 78;
+const c = 110;
+const pos = Array.from({ length: n }, (_, i) => {
+  const a = -Math.PI / 2 + (i * 2 * Math.PI) / n;
+  return [c + R * Math.cos(a), c + R * Math.sin(a)] as [number, number];
+});
+---
+<figure class="ring diagram" data-reveal>
+  <svg viewBox="0 0 220 220" role="img" aria-labelledby="tr-t">
+    <title id="tr-t">Anillo de 6 Helpers con un token que circula</title>
+    <circle class="track" cx={c} cy={c} r={R} />
+    {pos.map(([x, y], i) => (
+      <g class="helper">
+        <circle cx={x} cy={y} r="15" />
+        <text x={x} y={y + 4.5}>H{i + 1}</text>
+      </g>
+    ))}
+    <g class="orbit">
+      <circle class="token" cx={c} cy={c - R} r="7" />
+    </g>
+  </svg>
+  <figcaption>
+    El token (rojo) da vueltas por el anillo de Helpers. Solo el Helper que lo tiene puede dejar entrar a su usuario a la sección crítica; si su usuario no quiere entrar, lo pasa al siguiente.
+  </figcaption>
+</figure>
+
+<style>
+  .ring { margin: 2em 0 !important; max-width: 22rem; }
+  svg { display: block; width: 100%; height: auto; font-family: var(--face-frame); }
+  .track { fill: none; stroke: var(--grid-strong); stroke-width: 2; stroke-dasharray: 4 5; }
+  .helper circle { fill: var(--paper); stroke: var(--ink); stroke-width: 2; }
+  .helper text { text-anchor: middle; font-size: 12px; font-weight: 800; font-stretch: 75%; fill: var(--ink); }
+  .token { fill: var(--p2); }
+  .orbit { transform-box: view-box; transform-origin: 110px 110px; }
+  .in-view .orbit { animation: orbit 7.2s cubic-bezier(0.65, 0, 0.35, 1) infinite; }
+  @keyframes orbit {
+    0%, 8% { transform: rotate(0deg); }
+    16.6%, 24.6% { transform: rotate(60deg); }
+    33.3%, 41.3% { transform: rotate(120deg); }
+    50%, 58% { transform: rotate(180deg); }
+    66.6%, 74.6% { transform: rotate(240deg); }
+    83.3%, 91.3% { transform: rotate(300deg); }
+    100% { transform: rotate(360deg); }
+  }
+  figcaption { font-family: var(--face-frame); font-stretch: 85%; font-size: 0.86rem; color: var(--ink-soft); margin-top: 0.4rem; }
+  @media (prefers-reduced-motion: reduce) { .in-view .orbit { animation: none; } }
+</style>

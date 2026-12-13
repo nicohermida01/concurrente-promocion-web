@@ -1,0 +1,324 @@
+@import '@fontsource-variable/archivo/wdth.css';
+@import '@fontsource-variable/source-serif-4/standard.css';
+@import '@fontsource-variable/source-serif-4/standard-italic.css';
+@import '@fontsource-variable/jetbrains-mono/index.css';
+
+:root {
+  --paper: #f2f4ef;
+  --paper-deep: #e6eae2;
+  --ink: #14171a;
+  --ink-soft: #3b444c;
+  --grid: #c7cec3;
+  --grid-strong: #9aa597;
+  --p1: #2546c8;
+  --p2: #d7362b;
+  --p3: #1e8a5a;
+  --p2-wash: #f6dcd8;
+  --p1-wash: #dde3f6;
+  --p3-wash: #d8ece2;
+
+  --face-frame: 'Archivo Variable', 'Archivo', system-ui, sans-serif;
+  --face-read: 'Source Serif 4 Variable', 'Source Serif 4', Georgia, serif;
+  --face-code: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, monospace;
+
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+  --rail-w: 15.5rem;
+  --measure: 68ch;
+  --margin-w: 12.5rem;
+
+  color-scheme: light;
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  background: var(--paper);
+  color: var(--ink);
+  font-family: var(--face-read);
+  font-size: 100%;
+  -webkit-text-size-adjust: 100%;
+  scroll-padding-top: 5rem;
+  scrollbar-color: var(--grid-strong) var(--paper);
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  font-size: 1.0625rem;
+  line-height: 1.62;
+  font-optical-sizing: auto;
+  /* the timetable grid lives in the paper itself */
+  background-image:
+    linear-gradient(to right, color-mix(in srgb, var(--grid) 38%, transparent) 1px, transparent 1px);
+  background-size: 6rem 100%;
+  background-attachment: fixed;
+}
+
+::selection {
+  background: var(--p1);
+  color: var(--paper);
+}
+
+:focus-visible {
+  outline: 2px solid var(--p1);
+  outline-offset: 3px;
+  border-radius: 2px;
+}
+
+a {
+  color: var(--p1);
+  text-decoration-thickness: 1px;
+  text-underline-offset: 0.2em;
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-track {
+  background: var(--paper);
+}
+::-webkit-scrollbar-thumb {
+  background: var(--grid-strong);
+  border: 3px solid var(--paper);
+  border-radius: 6px;
+}
+
+.frame-type {
+  font-family: var(--face-frame);
+  font-stretch: 72%;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
+/* ---------- Reading column ---------- */
+
+.prose {
+  max-width: var(--measure);
+  position: relative;
+}
+
+.prose > * + * {
+  margin-top: 1.05em;
+}
+
+.prose p,
+.prose li {
+  hyphens: auto;
+  text-wrap: pretty;
+}
+
+.prose strong {
+  font-weight: 650;
+}
+
+.prose h2,
+.prose h3,
+.prose h4 {
+  font-family: var(--face-frame);
+  line-height: 1.08;
+  text-wrap: balance;
+  color: var(--ink);
+}
+
+.prose h2 {
+  font-size: clamp(1.75rem, 1.2rem + 1.6vw, 2.45rem);
+  font-stretch: 68%;
+  font-weight: 760;
+  text-transform: uppercase;
+  letter-spacing: 0.005em;
+  margin-top: 2.3em;
+  margin-bottom: 0.2em;
+  position: relative;
+}
+
+.prose h3 {
+  font-size: 1.32rem;
+  font-stretch: 82%;
+  font-weight: 700;
+  margin-top: 2.4em;
+}
+
+.prose h4 {
+  font-size: 1.08rem;
+  font-stretch: 90%;
+  font-weight: 700;
+  margin-top: 2em;
+}
+
+.prose h2 + *,
+.prose h3 + *,
+.prose h4 + * {
+  margin-top: 0.7em;
+}
+
+.prose ul,
+.prose ol {
+  padding-left: 1.3em;
+}
+
+.prose li + li {
+  margin-top: 0.3em;
+}
+
+.prose li > ul,
+.prose li > ol {
+  margin-top: 0.3em;
+}
+
+.prose ul > li::marker {
+  color: var(--grid-strong);
+}
+
+.prose ol > li::marker {
+  font-family: var(--face-frame);
+  font-variant-numeric: tabular-nums;
+  font-weight: 700;
+  color: var(--p1);
+}
+
+.prose :not(pre) > code {
+  font-family: var(--face-code);
+  font-size: 0.84em;
+  background: var(--paper-deep);
+  border: 1px solid var(--grid);
+  padding: 0.05em 0.32em;
+  border-radius: 3px;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+.prose :is(h2, h3, h4) code {
+  font: inherit;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--p1);
+}
+
+.prose pre {
+  font-family: var(--face-code);
+  font-size: 0.82rem;
+  line-height: 1.6;
+  background: var(--paper-deep) !important;
+  color: var(--ink);
+  border-top: 2px solid var(--ink);
+  border-bottom: 1px solid var(--grid);
+  padding: 1rem 1.15rem;
+  overflow-x: auto;
+  margin-top: 1.4em;
+  margin-bottom: 1.4em;
+}
+
+.prose pre code {
+  font-family: inherit;
+}
+
+/* Hairline table system: every table carries a small ink tab */
+.prose table {
+  width: 100%;
+  border-collapse: collapse;
+  font-family: var(--face-frame);
+  font-stretch: 88%;
+  font-size: 0.93rem;
+  line-height: 1.4;
+  font-variant-numeric: tabular-nums;
+  margin-top: 1.6em;
+  border-top: 2px solid var(--ink);
+}
+
+.prose thead th {
+  text-align: left;
+  font-weight: 700;
+  font-stretch: 72%;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  font-size: 0.78rem;
+  padding: 0.5rem 0.6rem;
+  border-bottom: 1px solid var(--ink);
+  vertical-align: bottom;
+}
+
+.prose tbody td {
+  padding: 0.55rem 0.6rem;
+  border-bottom: 1px solid var(--grid);
+  vertical-align: top;
+}
+
+.prose tbody tr {
+  transition: background-color 150ms var(--ease-out);
+}
+
+.prose tbody tr:hover {
+  background: color-mix(in srgb, var(--p1-wash) 55%, transparent);
+}
+
+.prose table code {
+  white-space: normal !important;
+}
+
+.table-scroll {
+  overflow-x: auto;
+}
+
+@media (max-width: 640px) {
+  body {
+    font-size: 1rem;
+  }
+  .prose table {
+    font-size: 0.86rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    scroll-behavior: auto !important;
+  }
+}
+
+/* Each section heading is a station on the line */
+.prose h2::before {
+  content: '';
+  position: absolute;
+  left: -1.75rem;
+  top: 0.32em;
+  width: 0.62rem;
+  height: 0.62rem;
+  border-radius: 50%;
+  background: var(--paper);
+  border: 2.5px solid var(--p2);
+}
+
+@media (min-width: 1240px) {
+  .prose pre {
+    margin-right: calc(-1 * (var(--margin-w) + 2.75rem));
+  }
+}
+
+@media (max-width: 1100px) {
+  .prose h2::before {
+    display: none;
+  }
+}
+
+@media (max-width: 640px) {
+  .prose table {
+    display: block;
+    overflow-x: auto;
+  }
+}

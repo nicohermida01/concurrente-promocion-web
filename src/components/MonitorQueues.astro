@@ -1,0 +1,84 @@
+---
+/**
+ * The three places a process can be with respect to a monitor, and how
+ * signal and continue / signal and wait move processes between them.
+ */
+---
+<figure class="monq diagram" data-reveal>
+  <svg viewBox="0 0 720 330" role="img" aria-labelledby="mq-title mq-desc">
+    <title id="mq-title">Colas de un monitor</title>
+    <desc id="mq-desc">
+      1, cola de entrada; 2, cola de la variable condición; 3, ejecutando en el monitor.
+      Con signal and continue el despertado pasa de la cola de la condición a la cola de entrada.
+      Con signal and wait el despertado pasa a ejecutar y el que hizo signal pasa a la cola de entrada.
+    </desc>
+    <defs>
+      <marker id="mq-arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+        <path d="M0,0 L10,5 L0,10 z" fill="context-stroke" />
+      </marker>
+    </defs>
+
+    <!-- monitor boundary -->
+    <rect class="wall" x="200" y="20" width="330" height="290" />
+    <text class="wall-label" x="215" y="42">MONITOR</text>
+
+    <!-- zones -->
+    <g class="zone"><rect x="30" y="120" width="140" height="70" /><text x="100" y="150">1 · Cola de</text><text x="100" y="170">entrada</text></g>
+    <g class="zone zone--run"><rect x="290" y="110" width="160" height="90" /><text x="370" y="148">3 · Ejecutando</text><text x="370" y="170">(uno solo)</text></g>
+    <g class="zone"><rect x="290" y="240" width="160" height="56" /><text x="370" y="273">2 · Cola de cv</text></g>
+
+    <!-- base flow -->
+    <path class="flow f1" d="M0,155 L28,155" marker-end="url(#mq-arrow)" />
+    <path class="flow f2" d="M172,155 L288,155" marker-end="url(#mq-arrow)" />
+    <path class="flow f3" d="M452,155 L700,155" marker-end="url(#mq-arrow)" />
+    <text class="flow-label f3" x="590" y="145">return</text>
+
+    <!-- wait -->
+    <path class="ev ev-wait" d="M345,202 L345,238" marker-end="url(#mq-arrow)" />
+    <text class="ev-label ev-wait" x="336" y="225" text-anchor="end">wait</text>
+
+    <!-- signal and continue: woken goes back to the entry queue -->
+    <path class="ev ev-sc" d="M288,268 C200,268 120,240 100,192" marker-end="url(#mq-arrow)" />
+    <text class="ev-label ev-sc" x="60" y="300">signal and continue</text>
+
+    <!-- signal and wait: woken goes straight in, signaler goes to entry -->
+    <path class="ev ev-sw" d="M400,238 L400,202" marker-end="url(#mq-arrow)" />
+    <path class="ev ev-sw" d="M330,108 C300,60 150,60 120,118" marker-end="url(#mq-arrow)" />
+    <text class="ev-label ev-sw" x="410" y="226">signal and wait</text>
+    <text class="ev-label ev-sw" x="225" y="70" text-anchor="middle">el que señaló</text>
+  </svg>
+  <figcaption>
+    Azul, la disciplina de la materia: el despertado vuelve a la cola de entrada y compite. Rojo, signal and wait: el despertado entra directo y el que hizo signal sale a competir.
+  </figcaption>
+</figure>
+
+<style>
+  .monq { margin: 2em 0 !important; max-width: 46rem; }
+  svg { display: block; width: 100%; height: auto; font-family: var(--face-frame); font-stretch: 80%; }
+  .wall { fill: none; stroke: var(--ink); stroke-width: 2; stroke-dasharray: 8 5; }
+  .wall-label { font-size: 13px; font-weight: 800; letter-spacing: 0.08em; fill: var(--ink-soft); }
+  .zone rect { fill: var(--paper-deep); stroke: var(--ink); stroke-width: 1.5; }
+  .zone--run rect { fill: var(--ink); }
+  .zone text { text-anchor: middle; font-size: 15px; font-weight: 700; fill: var(--ink); }
+  .zone--run text { fill: var(--paper); }
+  .flow { fill: none; stroke: var(--ink); stroke-width: 2; }
+  .flow-label { font-size: 13px; fill: var(--ink-soft); font-weight: 600; }
+  .ev { fill: none; stroke-width: 2.5; }
+  .ev-label { font-size: 13.5px; font-weight: 800; }
+  path.ev-wait { stroke: var(--p3); }
+  text.ev-wait { fill: var(--p3); }
+  path.ev-sc { stroke: var(--p1); }
+  text.ev-sc { fill: var(--p1); }
+  path.ev-sw { stroke: var(--p2); stroke-dasharray: 6 4; }
+  text.ev-sw { fill: var(--p2); }
+  figcaption { font-family: var(--face-frame); font-stretch: 85%; font-size: 0.86rem; color: var(--ink-soft); margin-top: 0.4rem; }
+
+  .ev, .ev-label { transition: opacity 500ms var(--ease-out); }
+  .ev-wait { transition-delay: 200ms; }
+  .ev-sc { transition-delay: 900ms; }
+  .ev-sw { transition-delay: 1600ms; }
+  :global(html.js) .diagram:not(.in-view) :is(.ev, .ev-label) { opacity: 0; }
+  @media (prefers-reduced-motion: reduce) {
+    .ev, .ev-label { transition-delay: 0ms !important; }
+  }
+</style>

@@ -1,0 +1,503 @@
+---
+numero: 7
+titulo: RPC, Rendezvous y ADA
+teoria: Teoría 7
+resumen: Por qué el pasaje de mensajes es incómodo para clientes y servidores. RPC, con módulos, op y call, y por qué hay que sincronizar dentro de un módulo. Rendezvous, con in/ni, expresiones de sincronización y de scheduling. ADA, con task, entry, accept, select y 'count. Qué le falta a ADA del rendezvous general.
+tomado: ["oct-22"]
+---
+import Exam from '../../components/Exam.astro';
+import Note from '../../components/Note.astro';
+import Practice from '../../components/Practice.astro';
+
+**La idea de toda esta clase:** el pasaje de mensajes es **unidireccional**: va de un proceso a otro. Para clientes y servidores necesitamos **ida y vuelta** (pedido y respuesta), y armarlo con canales es incómodo. **RPC** y **Rendezvous** dan un canal **bidireccional**: llamás a una operación y esperás el resultado, como una función.
+
+En oct-22 tomaron esta clase completa, en una pregunta de tres partes:
+
+- **a)** Describir RPC y Rendezvous, y para qué problemas son más adecuados.
+- **b)** Por qué hace falta sincronizar dentro de los módulos de RPC y cómo se hace.
+- **c)** Qué elementos de la forma general del rendezvous no están en ADA.
+
+Las tres están respondidas acá.
+
+## El problema con el pasaje de mensajes
+
+El pasaje de mensajes encaja bien con **filtros** y **pares que interactúan**, donde la comunicación va en un sentido. Para **cliente/servidor**:
+
+- Hay que declarar **dos tipos de canales**: pedidos y respuestas.
+- Cada cliente necesita **su propio canal de respuesta**.
+
+**RPC y Rendezvous** resuelven esto: suponen un **canal bidireccional** y son **ideales para cliente/servidor**. Combinan:
+
+- una **interfaz tipo monitor**: operaciones exportadas que se invocan con `call`;
+- con **mensajes sincrónicos**: **el llamador espera** hasta que la operación termina y le devuelven los resultados.
+
+### La diferencia entre los dos
+
+| | RPC | Rendezvous |
+|---|---|---|
+| ¿Quién atiende el llamado? | **Un proceso nuevo** por cada llamado, al menos conceptualmente | **Un proceso que ya existe**, con una sentencia de entrada (`accept`) |
+| ¿Cuántos llamados a la vez? | **Concurrentemente**: un proceso por llamado | **De a uno**: el proceso servidor atiende uno por vez |
+| ¿Sincroniza? | **No por sí mismo**: es solo comunicación | **Sí**: combina comunicación y sincronización |
+| Ejemplo | Java RMI | ADA |
+
+**Analogía:**
+
+- **RPC** es llamar a un **call center**: cada llamada la atiende un operador distinto, y muchas se atienden a la vez.
+- **Rendezvous** es ir a **la ventanilla de una persona**: hay una sola persona, que decide a quién atender y en qué orden, y atiende de a uno.
+
+## RPC (Remote Procedure Call)
+
+**Los programas se dividen en módulos**, que pueden estar en espacios de direcciones distintos (máquinas distintas).
+
+- Los procesos **de un mismo módulo** comparten variables y llaman a los procedures del módulo.
+- Un proceso **de otro módulo** solo puede comunicarse **invocando los procedures que el módulo exporta**.
+
+```text
+module Mname
+  op opname(formales) [returns result];        # headers exportados (visibles)
+body
+  declaraciones de variables;
+  código de inicialización;
+  proc opname(formales) returns resultado {    # cuerpos de los exportados
+    variables locales;
+    sentencias;
+  }
+  procedures y procesos locales;               # los procesos locales se llaman "background"
+end
+```
+
+**Llamado:** `call Mname.opname(argumentos);`. Si el llamado es local, se puede omitir el nombre del módulo.
+
+**Cómo se ejecuta un llamado remoto:**
+
+1. **Se crea un proceso servidor**, o se toma uno de un pool, en el módulo llamado.
+2. Los argumentos viajan **como mensajes** al servidor.
+3. **El llamador se demora** mientras el servidor ejecuta el cuerpo del procedure.
+4. El servidor **devuelve los resultados** como mensaje y **termina**.
+5. El llamador recibe los resultados y sigue.
+
+Si el llamador y el procedure están en el mismo espacio de direcciones, se puede evitar crear un proceso nuevo.
+
+### Sincronización dentro de los módulos
+
+<Exam when={["oct-22"]} label="¿Por qué hace falta sincronizar en RPC y cómo?" />
+
+**RPC, por sí mismo, es solo un mecanismo de comunicación.** Entre el llamador y su servidor la sincronización es **implícita**: el servidor actúa en nombre del llamador, que espera. Pero:
+
+**¿Por qué hace falta sincronizar?** Porque **muchos llamados se atienden a la vez**, cada uno en su proceso servidor, y **todos comparten las variables del módulo**, junto con los procesos background. Es **un programa concurrente adentro del módulo**, así que hace falta **exclusión mutua** y **sincronización por condición** como en cualquier programa concurrente.
+
+**¿Cómo? Hay dos enfoques**, según cómo ejecutan los procesos del módulo:
+
+| Si los procesos del módulo ejecutan… | Las variables compartidas… | Hay que programar… |
+|---|---|---|
+| **Con exclusión mutua** (uno por vez) | Quedan protegidas automáticamente, como en un monitor | Solo la **sincronización por condición** |
+| **Concurrentemente** | No están protegidas | **Exclusión mutua y sincronización por condición**, con cualquier herramienta ya vista: **semáforos, monitores o incluso rendezvous** |
+
+**Lo más general es suponer que ejecutan concurrentemente**, que además es lo más eficiente en un multiprocesador de memoria compartida.
+
+### Ejemplo: Time Server con RPC
+
+Un módulo que ofrece `get_time` y `delay(intervalo)` a clientes de otros módulos, con un proceso interno `Clock` que avanza la hora con cada interrupción del timer.
+
+```text
+module TimeServer
+  op get_time() returns int;
+  op delay(int interval, int myid);
+body
+  int tod = 0;
+  sem m = 1;                                   # exclusión mutua sobre napQ
+  sem d[n] = ([n] 0);                          # semáforos privados, uno por cliente
+  queue of (int waketime, int id) napQ;
+
+  proc get_time() returns time { time = tod; }
+
+  proc delay(interval, myid) {
+    int waketime = tod + interval;
+    P(m);  insert((waketime, myid), napQ);  V(m);
+    P(d[myid]);                                # me duermo en MI semáforo
+  }
+
+  process Clock {
+    iniciar timer de hardware;
+    while (true) {
+      esperar interrupción y rearrancar timer;
+      tod = tod + 1;
+      P(m);
+      while (tod >= min(waketime, napQ)) {
+        remove((waketime, id), napQ);
+        V(d[id]);                              # despierto al que le toca
+      }
+      V(m);
+    }
+  }
+end TimeServer
+```
+
+**Este ejemplo responde la pregunta b de oct-22.** Varios clientes llaman a la vez, y cada llamado lo atiende un proceso distinto:
+
+- **`get_time` puede ejecutarse concurrentemente**, porque solo **lee** `tod`.
+- **`delay` y `Clock` necesitan exclusión mutua** (el semáforo `m`), porque los dos **modifican `napQ`**.
+- Los `d[myid]` son **semáforos privados**, que dan la sincronización por condición: cada cliente se duerme en el suyo hasta que `Clock` lo despierta.
+
+### Ejemplo: caches en un sistema de archivos distribuido
+
+- **`FileCache`**, uno por estación de trabajo: ofrece `read` y `write`. Si los datos no están en su cache, llama a `FileServer`.
+- **`FileServer`**, en el servidor: ofrece `readblk` y `writeblk` sobre bloques de 1024 bytes, y tiene un proceso `DiskDriver`.
+
+**¿Quién necesita sincronización interna?**
+
+- `FileCache`: **no**, si hay uno por programa de aplicación, porque solo un llamado puede estar activo. **Sí**, si varios programas comparten el mismo `FileCache` (habría que agregar semáforos).
+- `FileServer`: **sí, siempre**, porque atiende a **muchos** `FileCache` a la vez y además tiene el `DiskDriver`.
+
+### Ejemplo: intercambio de valores
+
+Si dos procesos de módulos distintos tienen que intercambiar valores, **cada módulo exporta un procedure que llama el otro**:
+
+```text
+module Intercambio[i = 1 to 2]
+  op depositar(int);
+body
+  int otrovalor;  sem listo = 0;
+  proc depositar(otro) { otrovalor = otro;  V(listo); }
+  process Worker {
+    int mivalor;
+    call Intercambio[3-i].depositar(mivalor);   # le dejo mi valor al otro
+    P(listo);                                  # espero que el otro me deje el suyo
+    ...
+  }
+end Intercambio
+```
+
+### Java RMI
+
+Java soporta RPC con **RMI** (Remote Method Invocation). Una aplicación tiene **tres componentes**:
+
+1. Una **interfaz** con los headers de los métodos remotos.
+2. Una **clase servidor** que la implementa.
+3. Uno o más **clientes** que llaman a los métodos remotos.
+
+El servidor y los clientes pueden estar en máquinas distintas.
+
+## Rendezvous
+
+**El problema de RPC:** solo comunica, así que la sincronización dentro del módulo hay que programarla aparte. Además, a veces hacen falta procesos extra solo para manejar los datos que llegan por RPC.
+
+**Rendezvous combina comunicación y sincronización:**
+
+- Como en RPC, el cliente invoca con `call`.
+- Pero lo atiende **un proceso que ya existe**, no uno nuevo.
+- El servidor **espera** el llamado con una **sentencia de entrada**.
+- **Los llamados se atienden de a uno.**
+
+El cuerpo del módulo es **un único proceso servidor** que atiende las operaciones exportadas.
+
+### La sentencia de entrada
+
+```text
+in opname(formales) → S; ni
+```
+
+Lo que está entre `in` y `ni` es una **operación guardada**. Al ejecutarse:
+
+1. **Demora al servidor** hasta que haya al menos un llamado pendiente a `opname`.
+2. Elige **el llamado pendiente más viejo**.
+3. Copia los argumentos en los parámetros formales.
+4. **Ejecuta S.**
+5. Devuelve los resultados al llamador.
+6. **Los dos siguen.**
+
+**A diferencia de RPC, el servidor es un proceso activo.** El cliente queda bloqueado desde el `call` hasta que el servidor termina `S`, que es lo que muestra el horario de la cabecera.
+
+### Forma general: con guardas
+
+```text
+in op1(formales1) and B1 by e1 → S1;
+□  ...
+□  opN(formalesN) and BN by eN → SN;
+ni
+```
+
+- **`Bi`**: **expresión de sincronización** (opcional). Decide si se puede atender un llamado. **Puede usar los parámetros formales**, es decir, mirar **qué pidió** el llamador.
+- **`ei`**: **expresión de scheduling** (opcional). Entre los llamados pendientes que se pueden atender, **elige el de menor `ei`**. También puede usar los parámetros.
+
+Estas dos cosas son las que **ADA no tiene**, como vemos más abajo.
+
+### Ejemplos
+
+**Buffer limitado:**
+
+```text
+module BufferLimitado
+  op depositar(typeT), retirar(OUT typeT);
+body
+  process Buffer {
+    queue buf;  int cantidad = 0;
+    while (true)
+      in depositar(item) and cantidad < n → push(buf, item);  cantidad = cantidad + 1;
+      □  retirar(OUT item) and cantidad > 0 → pop(buf, item);  cantidad = cantidad - 1;
+      ni
+  }
+end BufferLimitado
+```
+
+**Filósofos centralizado:** un mozo que decide quién come.
+
+```text
+module Mesa
+  op tomar(int), dejar(int);
+body
+  process Mozo {
+    bool comiendo[5] = ([5] false);
+    while (true)
+      in tomar(i) and not (comiendo[izq(i)] or comiendo[der(i)]) → comiendo[i] = true;
+      □  dejar(i) → comiendo[i] = false;
+      ni
+  }
+end Mesa
+```
+
+**Fijate la guarda de `tomar`: usa el parámetro `i`.** Solo atiende el pedido de un filósofo si sus vecinos no están comiendo.
+
+**Time Server:** acá `waketime` es la **hora** a la que hay que despertar.
+
+```text
+process Timer {
+  int tod = 0;
+  while (true)
+    in get_time(OUT time) → time = tod;
+    □  delay(waketime) and waketime <= tod by waketime → skip;
+    □  tick() → tod = tod + 1;  reiniciar timer;
+    ni
+}
+```
+
+`delay` se atiende solo si ya llegó la hora (`and waketime <= tod`), y entre varios, primero el de hora más temprana (`by waketime`). El cliente queda bloqueado en el `call` hasta que se lo atiende, que es justamente "dormir".
+
+**Alocador SJN:** la versión más corta de todas.
+
+```text
+process SJN {
+  bool libre = true;
+  while (true)
+    in pedir(tiempo) and libre by tiempo → libre = false;
+    □  liberar() → libre = true;
+    ni
+}
+```
+
+Compará con la Clase 3: ahí hacía falta una cola ordenada y semáforos privados. Acá **la expresión `by tiempo` hace todo el scheduling**.
+
+## RPC o Rendezvous: ¿para qué problemas?
+
+<Exam when={["oct-22"]} label="Describir RPC y Rendezvous y para qué son más adecuados" />
+
+| | Más adecuado para… | Por qué |
+|---|---|---|
+| **RPC** | Cliente/servidor donde el servidor **ofrece servicios independientes** que conviene atender **en paralelo**: consultas, servicios distribuidos, objetos remotos (Java RMI) | Cada llamado tiene su propio proceso, así que hay mucha concurrencia. La interfaz es la de un procedure común |
+| **Rendezvous** | Cliente/servidor donde el servidor **tiene que decidir qué pedido atender y cuándo**: administración de recursos, buffers, scheduling (SJN), filósofos | Atiende de a uno y elige con guardas y prioridades, así que **la sincronización viene integrada** |
+
+**La respuesta corta para el examen:** las dos son para **cliente/servidor**, porque dan comunicación bidireccional con el llamador bloqueado hasta tener el resultado. RPC crea un proceso por llamado y no sincroniza: conviene cuando los pedidos son independientes y se pueden atender en paralelo. Rendezvous atiende con un proceso existente, de a uno y con guardas: conviene cuando el servidor tiene que **controlar el orden** de atención.
+
+## ADA
+
+ADA fue desarrollado por el Departamento de Defensa de EE. UU. como estándar para aplicaciones de defensa, desde sistemas de tiempo real hasta sistemas de información. En concurrencia:
+
+- Un programa tiene **tasks** (tareas) que ejecutan independientemente.
+- Los puntos de entrada a una task se llaman **entries** y se declaran en su especificación.
+- La task decide **cuándo** acepta una comunicación, con **`accept`**.
+- Se puede declarar un **`task type`** y crear instancias: arreglos, punteros o instancias simples.
+
+```text
+TASK nombre IS                     TASK BODY nombre IS
+  declaraciones de ENTRYs            declaraciones locales
+END;                               BEGIN
+                                     sentencias
+                                   END nombre;
+```
+
+### Llamar a un entry (el cliente)
+
+- **Entry call:** `Tarea.Entry(parámetros);`. **Demora al llamador** hasta que la operación termina.
+- Los parámetros pueden ser `IN`, `OUT` o `IN OUT`. Hay entries simples y **familias de entries**.
+- **Entry call condicional:** si el servidor **no puede atender ya**, hace otra cosa.
+
+  ```text
+  SELECT Tarea.Entry(...);  sentencias;
+  ELSE   otras sentencias;
+  END SELECT;
+  ```
+- **Entry call temporal:** espera como máximo un tiempo.
+
+  ```text
+  SELECT Tarea.Entry(...);  sentencias;
+  OR DELAY tiempo;  otras sentencias;
+  END SELECT;
+  ```
+
+### Atender un entry (el servidor)
+
+```text
+ACCEPT nombre(formales) DO sentencias END nombre;
+```
+
+Demora a la task hasta que haya un llamado, copia los parámetros, ejecuta las sentencias y devuelve los de salida. Después **los dos siguen**.
+
+**Select con guardas**, que es la comunicación guardada de ADA:
+
+```text
+SELECT WHEN B1 => ACCEPT E1 ...;  sentencias1
+OR     ...
+OR     WHEN Bn => ACCEPT En ...;  sentenciasN
+END SELECT;
+```
+
+- Cada línea es una **alternativa**. Los `WHEN` son opcionales.
+- Puede tener una alternativa **`ELSE`**, **`OR DELAY`** u **`OR TERMINATE`**.
+- **Atributos de un entry:** **`E'Count`** dice cuántos llamados están esperando en `E`.
+
+### Ejemplos en ADA
+
+**Mailbox de 1 mensaje:** alterna depositar y retirar.
+
+```text
+TASK TYPE Mailbox IS
+  ENTRY Depositar(msg: IN mensaje);
+  ENTRY Retirar(msg: OUT mensaje);
+END Mailbox;
+A, B, C: Mailbox;
+
+TASK BODY Mailbox IS
+  dato: mensaje;
+BEGIN
+  LOOP
+    ACCEPT Depositar(msg: IN mensaje) DO dato := msg; END Depositar;
+    ACCEPT Retirar(msg: OUT mensaje) DO msg := dato; END Retirar;
+  END LOOP;
+END Mailbox;
+```
+
+**Buffer de N mensajes:**
+
+```text
+TASK BODY Mailbox IS
+  buf: queue;  cantidad: integer := 0;
+BEGIN
+  LOOP
+    SELECT
+      WHEN cantidad < N => ACCEPT Depositar(msg: IN mensaje) DO
+                             push(buf, msg);  cantidad := cantidad + 1;
+                           END Depositar;
+    OR
+      WHEN cantidad > 0 => ACCEPT Retirar(msg: OUT mensaje) DO
+                             pop(buf, msg);  cantidad := cantidad - 1;
+                           END Retirar;
+    END SELECT;
+  END LOOP;
+END Mailbox;
+```
+
+**Lectores y escritores, con prioridad a los escritores:**
+
+```text
+TASK BODY Sched IS
+  numLect: integer := 0;
+BEGIN
+  LOOP
+    SELECT
+      WHEN InicioEscribir'Count = 0 =>          # si hay escritores esperando, no entran lectores
+        ACCEPT InicioLeer;  numLect := numLect + 1;
+    OR
+      ACCEPT FinLeer;  numLect := numLect - 1;
+    OR
+      WHEN numLect = 0 =>                       # el escritor entra solo sin lectores
+        ACCEPT InicioEscribir;
+        ACCEPT FinEscribir;                     # espera que termine antes de seguir
+        FOR i IN 1..InicioLeer'Count LOOP       # después deja pasar a los lectores que esperaban
+          ACCEPT InicioLeer;  numLect := numLect + 1;
+        END LOOP;
+    END SELECT;
+  END LOOP;
+END Sched;
+```
+
+**Lo que hay que saber explicar de esta solución:**
+
+- **`'Count`** se usa para dar **prioridad a los escritores**: un lector nuevo no entra si hay escritores esperando.
+- Después de cada escritor, entran **todos los lectores que estaban esperando**. Eso evita que los lectores sufran inanición.
+- **`ACCEPT InicioEscribir; ACCEPT FinEscribir;` en secuencia** garantiza que mientras escribe un escritor, el servidor **no atiende nada más**.
+
+## ¿Qué le falta a ADA del rendezvous general?
+
+<Exam when={["oct-22"]} label="Elementos de la forma general que ADA no tiene" />
+
+La forma general es `in op(formales) and B by e → S ni`. **ADA no tiene:**
+
+1. **Guardas que usen los parámetros del llamado.** En ADA, el `WHEN` se evalúa **antes** de aceptar, así que **no puede mirar qué pidió el llamador**. En la forma general, `B` sí puede usar los parámetros formales.
+2. **Expresiones de scheduling (`by e`).** ADA atiende los llamados de cada entry en **orden FIFO**: no hay forma de decir "atendé primero al de menor tiempo".
+
+**Las consecuencias se ven en los ejemplos de la teoría:**
+
+**Filósofos:** como el `WHEN` no puede mirar el `i`, hay que hacer una de dos cosas:
+
+- **Un entry por filósofo** (`Tomar0` … `Tomar4`), cada uno con su guarda.
+- **Aceptar siempre `Tomar(id)`** y, si no puede comer, **anotarlo** (`QuiereC(id) := true`). Cuando alguien deja los tenedores, se recorren los anotados y se los despierta llamando a **un entry del filósofo** (`Filosofos(i).Comer`).
+
+```text
+SELECT
+  ACCEPT Tomar(id: IN integer) DO aux := id; END Tomar;
+  IF not (comiendo((aux+1) mod 5) or comiendo((aux-1) mod 5)) THEN
+    comiendo(aux) := true;  Filosofos(aux).Comer;
+  ELSE QuiereC(aux) := true;
+  END IF;
+OR
+  ACCEPT Dejar(id: IN integer) DO aux := id; END Dejar;
+  comiendo(aux) := false;
+  FOR i IN 0..4 LOOP
+    IF QuiereC(i) and not (comiendo((i+1) mod 5) or comiendo((i-1) mod 5)) THEN
+      comiendo(i) := true;  QuiereC(i) := false;  Filosofos(i).Comer;
+    END IF;
+  END LOOP;
+END SELECT;
+```
+
+**SJN:** como no existe `by tiempo`, el alocador **acepta todos los pedidos**, guarda los que no puede atender en una **cola ordenada**, y avisa al elegido llamando a un entry del cliente (`ArrClientes(aux).usar`).
+
+```text
+LOOP
+  aux := -1;
+  SELECT
+    ACCEPT Pedir(tiempo, id: IN integer) DO
+      IF libre THEN libre := false;  aux := id;
+      ELSE agregar(espera, (id, tiempo));
+      END IF;
+    END Pedir;
+  OR
+    ACCEPT Liberar;
+    IF empty(espera) THEN libre := true;
+    ELSE sacar(espera, (aux, tiempo));         # el de menor tiempo
+    END IF;
+  END SELECT;
+  IF aux <> -1 THEN ArrClientes(aux).Usar; END IF;
+END LOOP;
+```
+
+El cliente hace `Alocador_SJN.Pedir(id, tiempo); ACCEPT Usar; usa el recurso; Alocador_SJN.Liberar;`.
+
+**Time Server:** pasa lo mismo. No puede haber `and waketime <= tod by waketime`, así que hay una **cola ordenada de dormidos**, y en cada `tick` el servidor despierta a los que les toca llamando a `ArrClientes(id).Seguir`.
+
+Fijate también el detalle `WHEN tick'Count = 0`: **el tick tiene prioridad** sobre `get_time` y `delay`.
+
+<Note kind="key">
+**Respuesta para el examen:** del rendezvous general, ADA no tiene las **expresiones de sincronización que referencian parámetros formales** (sus `WHEN` se evalúan antes de aceptar y no ven los argumentos), ni las **expresiones de scheduling** (`by`), porque atiende cada entry en orden FIFO. Por eso, para políticas como SJN o filósofos, hay que **aceptar el pedido, guardarlo en una estructura propia y avisar después al cliente** con un entry suyo.
+</Note>
+
+## Resumen en una línea cada uno
+
+- **RPC y Rendezvous:** canal bidireccional para cliente/servidor. El llamador espera el resultado.
+- **RPC:** un proceso nuevo por llamado y solo comunica, así que dentro del módulo hay que sincronizar con semáforos o monitores.
+- **Rendezvous:** un proceso existente atiende de a uno con `in … ni`, y comunica y sincroniza a la vez.
+- **Forma general:** `in op(formales) and B by e → S ni`. B y e pueden usar los parámetros.
+- **ADA:** `task`, `entry`, `accept`, `select` con `when`, `'Count`, y llamados condicionales y temporales.
+- **A ADA le falta:** guardas con los parámetros y el `by`. Se compensa con colas propias y entries de aviso al cliente.
+
+<Practice question="Escribí en ADA un servidor que administre 5 impresoras: los clientes piden una impresora y la liberan, y si no hay libres deben esperar. ¿Podrías dar prioridad al pedido con menos páginas? Justificá qué parte de la forma general del rendezvous necesitarías y cómo la reemplazás en ADA." />

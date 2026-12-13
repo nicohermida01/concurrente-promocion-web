@@ -1,0 +1,407 @@
+---
+numero: 2
+titulo: Variables compartidas, sección crítica y barreras
+teoria: Teoría 2
+resumen: Busy waiting. El problema de la sección crítica y sus 4 propiedades. Spin locks con Test & Set. Tie-Breaker, Ticket y Bakery. Barreras, hasta la Butterfly para N=16.
+tomado: ["oct-22", "mar-23", "abr-23", "1.er sem. 2024"]
+---
+import Exam from '../../components/Exam.astro';
+import Note from '../../components/Note.astro';
+import Practice from '../../components/Practice.astro';
+import ButterflyBarrier from '../../components/ButterflyBarrier.astro';
+
+**La idea de toda esta clase:** en la Clase 1 escribimos `< >` y `await` como si fueran magia, pero el procesador no los tiene. Acá vemos **cómo se construyen** usando solo variables compartidas y loops.
+
+## Busy waiting (espera ocupada)
+
+**Concepto:** el proceso espera **preguntando una y otra vez** si ya puede seguir:
+
+```text
+while (not condicion) skip;   // "¿ya? ¿ya? ¿ya?"
+```
+
+**Analogía:** querés entrar a un baño ocupado y te quedás en la puerta golpeando cada dos segundos, en lugar de irte a hacer otra cosa hasta que te avisen.
+
+- **Ventaja:** funciona en **cualquier procesador**, porque solo usa lecturas y escrituras comunes.
+- **Desventaja:** mientras pregunta, **consume CPU sin hacer nada útil**.
+  - Si cada proceso tiene **su propio procesador**, es aceptable: el procesador no tenía otra cosa que hacer.
+  - Con **multiprogramación** (varios procesos que comparten un procesador) es un desperdicio, porque ese tiempo lo podría usar otro proceso que sí trabaja.
+
+## El problema de la sección crítica (SC)
+
+**Sección crítica:** el fragmento de código que accede a un recurso compartido y que, por eso, **solo puede ejecutar un proceso a la vez**. Por ejemplo, el `Público = Público + 1` de la Clase 1.
+
+El esquema general es este:
+
+```text
+process SC[i=1 to n] {
+  while (true) {
+    protocolo de entrada;    // equivale al "<"
+    sección crítica;
+    protocolo de salida;     // equivale al ">"
+    sección no crítica;
+  }
+}
+```
+
+**El problema es diseñar los protocolos de entrada y de salida.** Implementarlos es implementar un **lock** (cerradura): entro y cierro, salgo y abro.
+
+### Las 4 propiedades que debe cumplir toda solución
+
+<Exam when={["1.er sem. 2024"]} />
+
+| # | Propiedad | Tipo | En palabras |
+|---|---|---|---|
+| 1 | **Exclusión mutua** | Seguridad | Hay **a lo sumo un** proceso dentro de la SC |
+| 2 | **Ausencia de deadlock (livelock)** | Vida | Si varios quieren entrar, **al menos uno** lo logra |
+| 3 | **Ausencia de demora innecesaria** | Vida | Si la SC está **libre** y nadie más compite, **entro sin esperar** |
+| 4 | **Eventual entrada** | Vida | Todo proceso que quiere entrar, **en algún momento entra** (no hay inanición) |
+
+**La diferencia entre la 2 y la 4 confunde a todo el mundo, así que prestale atención:**
+
+- La **2** habla del **grupo**: *alguien* entra. El sistema no se traba.
+- La **4** habla de **cada proceso**: *yo* entro en algún momento.
+
+Podés cumplir la 2 sin la 4: siempre entra alguien, pero justo a mí no me toca nunca. Eso es **inanición**.
+
+**Livelock:** es como el deadlock, pero los procesos **no están bloqueados, se están moviendo** (ejecutan, ceden el paso) y aun así ninguno avanza. Es lo que pasa cuando dos personas se cruzan en un pasillo y las dos se corren para el mismo lado, una y otra vez.
+
+## Soluciones, de la más simple a la más sofisticada
+
+### Deshabilitar interrupciones (solución de hardware)
+
+Para cambiar de proceso, el sistema operativo necesita una **interrupción**, por ejemplo la del reloj cuando se acaba el quantum. Si las deshabilito, nadie me saca de la CPU.
+
+- **Funciona en un monoprocesador.**
+- **No funciona en un multiprocesador**: el proceso que corre en otro procesador entra igual.
+- Además, mientras estoy en la SC **se pierde la multiprogramación**.
+
+### Solución de grano grueso con `await`
+
+```text
+bool lock = false;
+process SC[i=1 to n] {
+  while (true) {
+    <await (not lock) lock = true;>   // espero que esté libre y la cierro, todo atómico
+    sección crítica;
+    lock = false;                      // abro
+    sección no crítica;
+  }
+}
+```
+
+**¿Por qué "grano grueso"?** Porque el `await` es una acción atómica grande que el hardware no tiene. Es una especificación, todavía no es código implementable.
+
+**¿Por qué tiene que ser atómico el "chequeo + cierre"?** Si lo separás en `while (lock) skip; lock = true;`:
+
+1. P1 ve `lock=false`.
+2. P2 ve `lock=false`.
+3. Los dos ponen `lock=true` y **entran los dos**. Se rompió la exclusión mutua.
+
+El chequeo y el cierre tienen que ser **una sola acción indivisible**.
+
+### Spin locks con Test & Set (grano fino)
+
+**Concepto:** los procesadores traen **instrucciones especiales atómicas** justamente para esto. La más clásica es **Test & Set**:
+
+```text
+bool TS(bool ok) {
+  < bool inicial = ok;   // leo el valor viejo
+    ok = true;           // pongo true SIEMPRE
+    return inicial; >    // devuelvo lo que había
+}
+```
+
+En una sola instrucción atómica **lee el valor y lo pone en true**. Si devolvió `false`, el lock estaba libre y **lo cerré yo**. Si devolvió `true`, ya estaba cerrado y sigo intentando.
+
+```text
+bool lock = false;
+process SC[i=1 to n] {
+  while (true) {
+    while (TS(lock)) skip;   // giro hasta conseguir el lock
+    sección crítica;
+    lock = false;
+    sección no crítica;
+  }
+}
+```
+
+Se llama **spin lock** porque el proceso se queda **girando** (spinning) en el `while`.
+
+**Problema 1: contención de memoria.** TS **escribe siempre**, aunque el lock ya esté en true. En un multiprocesador cada escritura invalida las cachés de los demás, así que todos los procesos que giran están **saturando el bus** de memoria.
+
+**Solución: Test-and-Test-and-Set.** Primero **solo leo**, que es barato y sale de mi caché. Recién cuando veo el lock libre, intento el TS:
+
+```text
+while (lock) skip;            // solo leo, no ensucio el bus
+while (TS(lock))              // intento tomarlo
+  while (lock) skip;          // si perdí, vuelvo a solo leer
+```
+
+Reduce la contención, pero no la elimina: cuando el lock se libera, **todos** intentan TS a la vez.
+
+**Problema 2: no es fair (el más importante para el examen).** El spin lock **no controla el orden**. Cuando el lock se libera, entra **el que tenga suerte**, que puede ser el mismo que acaba de salir. Un proceso puede tener mala suerte siempre: **inanición**.
+
+Conectalo con la fairness de la Clase 1. Para un proceso que espera, la condición "lock libre" se vuelve **true y enseguida false otra vez**, porque otro lo agarra. Es true **infinitas veces pero nunca permanece**. Por eso el spin lock garantiza eventual entrada **solo con scheduling fuertemente fair**, y vimos que ese scheduling no es práctico.
+
+<Note kind="key">
+Para resolver esto aparecen las **soluciones fair**: Tie-Breaker, Ticket y Bakery. Las tres garantizan eventual entrada con scheduling **débilmente fair**, que es el que sí tenemos (round-robin).
+</Note>
+
+## Algoritmos fair
+
+<Exam when={["1.er sem. 2024"]} label="Explicar Ticket, Bakery y Tie-Breaker" />
+
+### Tie-Breaker (Peterson), para 2 procesos
+
+**Idea:** "**el último que llegó, espera**". Es como cuando dos personas llegan a la vez a una puerta: la regla es que cede el paso el que llegó último.
+
+**Variables:**
+
+- `in1` e `in2`: indican "quiero entrar" o "estoy adentro".
+- `ultimo`: indica **quién fue el último en empezar** el protocolo de entrada. Es el desempate.
+
+```text
+bool in1 = false, in2 = false;
+int ultimo = 1;
+
+process SC1 {
+  while (true) {
+    in1 = true; ultimo = 1;                   // quiero entrar, y soy el último en llegar
+    while (in2 and ultimo == 1) skip;         // espero SI el otro quiere Y yo fui el último
+    sección crítica;
+    in1 = false;
+    sección no crítica;
+  }
+}
+// SC2 es simétrico: in2 = true; ultimo = 2; while (in1 and ultimo == 2) skip; ...
+```
+
+**Por qué funciona, caso por caso:**
+
+- **Solo SC1 quiere entrar:** `in2 = false`, así que no espera. No hay demora innecesaria.
+- **Los dos quieren a la vez:** los dos escriben `ultimo`, pero **gana la última escritura**. Si el último que escribió fue SC2 (`ultimo=2`), SC2 espera y **SC1 entra**. Exclusión mutua y sin deadlock: `ultimo` tiene un solo valor, así que siempre exactamente uno de los dos puede pasar.
+- **Eventual entrada:** SC1 espera, SC2 sale y quiere volver a entrar enseguida. SC2 escribe `ultimo = 2`, así que **ahora espera SC2**. No puede "colarse" dos veces seguidas.
+  - Y acá está la clave de la fairness: cuando la condición de SC1 se vuelve true, **se queda true**, porque SC2 queda esperando. Por eso alcanza con **fairness débil**.
+
+**¿Por qué el orden `in1 = true; ultimo = 1` importa?** Si lo invertís, se rompe la exclusión mutua. La intuición es que primero tengo que **anunciar** que quiero entrar y recién después **cederle** el paso al otro.
+
+**Generalización a n procesos:** se arma un "torneo" de **n−1 etapas**. En cada etapa se aplica la lógica del tie-breaker, y en cada etapa queda afuera al menos un proceso. A la SC llega uno solo. La desventaja es que es complejo y caro: cada proceso recorre n−1 etapas y en cada una revisa a los otros n−1 procesos, así que el costo es **O(n²)**.
+
+### Ticket (el turnero de la carnicería)
+
+**Idea:** sacás un número y esperás a que en la pantalla salga **tu número**.
+
+```text
+int numero = 1, proximo = 1, turno[1:n] = ([n] 0);
+
+process SC[i=1 to n] {
+  while (true) {
+    turno[i] = FA(numero, 1);          // saco número (atómico)
+    while (turno[i] <> proximo) skip;  // espero que llamen mi número
+    sección crítica;
+    proximo = proximo + 1;              // llamo al siguiente
+    sección no crítica;
+  }
+}
+```
+
+**Fetch & Add**, `FA(var, incr)`, es otra instrucción atómica del hardware: `< temp = var; var = var + incr; return temp >`. Me devuelve el número actual e incrementa el contador **en un solo paso**, así que **dos procesos nunca reciben el mismo número**.
+
+**Propiedades:**
+
+- **Exclusión mutua:** los números son únicos y `proximo` coincide con uno solo.
+- **Sin deadlock y sin demora innecesaria:** el que tiene el número de `proximo` siempre puede pasar.
+- **Eventual entrada con fairness débil:** se atiende en **orden FIFO** de llegada. Cuando sale mi número, **se queda** saliendo hasta que yo entro, porque nadie más puede incrementar `proximo`.
+- **Detalles finos:**
+  - `proximo = proximo + 1` **no necesita ser atómico**, porque solo lo ejecuta el que sale de la SC, y hay uno solo.
+  - El `while` sí se puede implementar con busy waiting, porque referencia una sola variable compartida (`proximo`): cumple **ASV**.
+
+**Desventajas:**
+
+- Los contadores **crecen sin límite**. En la práctica se reinician.
+- **Necesita FA.** Si el hardware no lo tiene, hay que simularlo con otra SC (un spin lock, por ejemplo), y ahí **se pierde la fairness**.
+
+### Bakery (la panadería sin turnero)
+
+**Idea:** no hay máquina de números. Cuando llegás, **mirás los números de todos** los que están esperando y te asignás **uno más que el máximo**. Después esperás a ser **el menor** de los que esperan.
+
+**Diferencia con Ticket:** no hay contadores globales (`numero`, `proximo`). **Cada proceso se compara directamente con los demás**, y **no necesita instrucciones especiales**.
+
+```text
+int turno[1:n] = ([n] 0);   // 0 = no quiero entrar
+
+process SC[i=1 to n] {
+  while (true) {
+    turno[i] = 1;                         // "estoy eligiendo número"
+    turno[i] = max(turno[1:n]) + 1;       // me asigno uno mayor que todos
+    for [j = 1 to n st j != i]
+      while (turno[j] != 0 and (turno[i],i) > (turno[j],j)) skip;
+    sección crítica;
+    turno[i] = 0;
+    sección no crítica;
+  }
+}
+```
+
+**Dos detalles que te pueden preguntar:**
+
+1. **¿Por qué `(turno[i], i)` y no solo `turno[i]`?** Porque calcular el `max` **no es atómico**: dos procesos pueden leer los mismos valores y sacar **el mismo número**. El empate se rompe por **id del proceso**: entre dos con el mismo número, pasa el de id menor. El orden `(a, i) > (b, j)` significa `a > b`, o `a == b` y además `i > j`.
+2. **¿Para qué `turno[i] = 1` antes del `max`?** Para avisar "**estoy eligiendo**". Si mientras calculo mi número `turno[i]` siguiera en 0, otro proceso me tomaría como "no interesado" y entraría sin esperarme. Después yo terminaría con un número menor y **entraríamos los dos**.
+
+**Propiedades:**
+
+- Es **fair**: se atiende por orden de número, como una fila.
+- **No requiere instrucciones especiales.**
+- **Desventaja:** cada proceso recorre los **n** turnos, así que el costo es **O(n)** por entrada. Es más complejo que Ticket.
+
+### Resumen comparativo, listo para el examen
+
+| | Spin lock (TS) | Tie-Breaker | Ticket | Bakery |
+|---|---|---|---|---|
+| ¿Fair con scheduling débil? | No (necesita fuerte) | Sí | Sí | Sí |
+| ¿Necesita instrucción especial? | Sí (TS) | **No** | Sí (FA) | **No** |
+| Orden de entrada | Azar | Alternancia | FIFO | Por número |
+| Costo | Bajo, pero contención | O(n²) para n procesos | Bajo | O(n) |
+
+<Note kind="key">
+**"¿Ventajas sobre los spin locks?"** Que **controlan el orden** de entrada y garantizan **eventual entrada con scheduling débilmente fair**, que es el realista. Con spin locks un proceso puede sufrir inanición si el scheduling no es fuertemente fair. Además, Tie-Breaker y Bakery **no necesitan instrucciones especiales** de hardware.
+</Note>
+
+## Barreras
+
+<Exam when={["oct-22", "mar-23", "abr-23"]} label="Butterfly con el dibujo para N=16" />
+
+**Concepto:** una barrera es un **punto de encuentro**. **Ningún proceso pasa hasta que llegaron todos.**
+
+**Analogía:** una excursión. En cada parada, el micro no arranca hasta que subieron todos.
+
+**¿Para qué sirven?** Para **algoritmos iterativos**: cada proceso calcula su parte de la iteración k, y nadie puede empezar la k+1 hasta que todos terminaron la k, porque la necesitan. Por ejemplo, simulaciones sobre una grilla, o el método de Jacobi. Como se repite en cada iteración, la barrera tiene que ser **reutilizable**.
+
+### Contador compartido
+
+```text
+int cantidad = 0;
+process Worker[i=1 to n] {
+  while (true) {
+    tarea i;
+    FA(cantidad, 1);                  // llegué
+    while (cantidad <> n) skip;       // espero a que lleguen todos
+  }
+}
+```
+
+**Problemas:**
+
+- **¿Cuándo vuelvo `cantidad` a 0?** Si la reseteo apenas pasan todos, uno lento puede no haber visto todavía `cantidad == n` y quedarse colgado. Si no la reseteo, la siguiente iteración no funciona.
+- Además, **todos** consultan la misma variable: contención de memoria.
+
+### Flags y coordinador
+
+Cada worker tiene **su propia** bandera `arribo[i]`. Un proceso **coordinador** espera a todos y después les avisa uno por uno con `continuar[i]`.
+
+```text
+process Worker[i] {
+  tarea i;
+  arribo[i] = 1;                       // llegué
+  while (continuar[i] == 0) skip;      // espero permiso
+  continuar[i] = 0;
+}
+process Coordinador {
+  for [i = 1 to n] { while (arribo[i] == 0) skip; arribo[i] = 0; }
+  for [i = 1 to n] continuar[i] = 1;   // ¡pasen!
+}
+```
+
+- **Ventaja:** cada worker espera mirando **una variable suya**, sin contención.
+- **Desventajas:**
+  - Necesita **un proceso extra** (y un procesador extra).
+  - El coordinador tarda **O(n)**: revisa a todos en secuencia.
+
+### Árbol (combining tree barrier)
+
+Los workers se organizan en **árbol**. El aviso de "llegué" **sube** desde las hojas hasta la raíz, y el de "continuar" **baja** de la raíz a las hojas. Cada nodo interno hace de mini-coordinador de sus hijos, así que el tiempo baja a **O(log n)**.
+
+La desventaja es que los procesos cumplen **roles distintos** (hoja, interno, raíz), así que el código no es igual para todos.
+
+### Barrera simétrica y Butterfly Barrier
+
+**Barrera simétrica:** **todos los procesos ejecutan el mismo código**, cumplen el mismo rol y no hay coordinador. Se arma a partir de **barreras de 2 procesos**, donde cada uno espera al otro:
+
+```text
+W[i]:  <await (arribo[i] == 0);>   // espero que mi bandera esté limpia (reuso)
+       arribo[i] = 1;              // aviso "llegué"
+       <await (arribo[j] == 1);>   // espero que llegue mi compañero
+       arribo[j] = 0;              // limpio su bandera
+```
+
+W[j] hace lo mismo con los índices al revés.
+
+**Butterfly Barrier**, cuando **n es potencia de 2**:
+
+- Hay **log₂ n etapas**.
+- En la **etapa s**, cada proceso se sincroniza con el que está a **distancia 2^(s−1)**.
+- Después de las log₂ n etapas, **cada proceso quedó conectado indirectamente con todos**, así que todos llegaron y pueden seguir.
+
+**¿Por qué funciona?** Mirá cómo crece el grupo sincronizado:
+
+- Después de la etapa 1, cada proceso sabe que **2** llegaron: él y su compañero.
+- Después de la etapa 2, sabe que llegaron **4**: su compañero de la etapa 2 ya se había sincronizado con el suyo de la etapa 1.
+- Después de la etapa 3, sabe de **8**. En general, después de la etapa s sabe de **2^s**.
+- Con s = log₂ n, son **los n procesos**.
+
+#### El dibujo para N = 16 (lo piden siempre)
+
+Son log₂ 16 = **4 etapas**, con distancias **1, 2, 4 y 8**.
+
+<ButterflyBarrier n={16} />
+
+**Tabla de parejas** (te conviene saber armarla, porque en el examen dibujás las flechas cruzadas entre columnas):
+
+| Etapa | Distancia | Parejas |
+|---|---|---|
+| 1 | 1 | (1,2) (3,4) (5,6) (7,8) (9,10) (11,12) (13,14) (15,16) |
+| 2 | 2 | (1,3) (2,4) (5,7) (6,8) (9,11) (10,12) (13,15) (14,16) |
+| 3 | 4 | (1,5) (2,6) (3,7) (4,8) (9,13) (10,14) (11,15) (12,16) |
+| 4 | 8 | (1,9) (2,10) (3,11) (4,12) (5,13) (6,14) (7,15) (8,16) |
+
+<Note kind="tip">
+**Truco para no equivocarte:** numerá los procesos desde 0. La pareja de i en la etapa s es `i XOR 2^(s−1)`, es decir, **i con el bit (s−1) invertido**. Es justo lo que hace el código de la teoría: `j = (i-1) XOR (1 << (etapa-1))`.
+</Note>
+
+**El código de la teoría:**
+
+```text
+int E = log(N);
+int arribo[1:N] = ([N] 0);
+process P[i=1..N] {
+  int j;
+  while (true) {
+    // código antes de la barrera
+    for (etapa = 1; etapa <= E; etapa++) {
+      j = (i-1) XOR (1 << (etapa-1));     // compañero de esta etapa
+      while (arribo[i] == 1) skip;        // espero que mi bandera se haya limpiado
+      arribo[i] = 1;                      // llegué
+      while (arribo[j] == 0) skip;        // espero a mi compañero
+      arribo[j] = 0;                      // limpio su bandera
+    }
+    // código después de la barrera
+  }
+}
+```
+
+<Note kind="warn">
+El código de la teoría usa **una sola** bandera `arribo[i]` por proceso para todas las etapas. En Andrews se usa **una bandera por etapa**, `arribo[i][etapa]`. Así se evita que el aviso de una etapa se confunda con el de la siguiente cuando un proceso va más rápido que su compañero. Si lo mencionás en el examen, suma.
+</Note>
+
+**Y si n no es potencia de 2:** se usa la **dissemination barrier** (Andrews). En la etapa s, el proceso i le avisa a `(i + 2^(s−1)) mod n` y espera el aviso de `(i − 2^(s−1)) mod n`. Son **⌈log₂ n⌉ etapas** y funciona con cualquier n.
+
+## Defectos del busy waiting
+
+- Los protocolos son **complejos**, y las variables de sincronización se **mezclan** con las variables de cómputo.
+- Son **difíciles de verificar**, y más cuando crece la cantidad de procesos.
+- Son **ineficientes con multiprogramación**: el proceso que gira le quita CPU a uno que trabaja.
+
+**Conclusión:** hacen falta **herramientas de más alto nivel**, que es justo lo que vienen a resolver los **semáforos** de la Clase 3.
+
+<Practice question="En el algoritmo Ticket, ¿por qué hace falta que sacar número sea atómico (FA)? Mostrá una historia concreta con 2 procesos donde, sin atomicidad, se rompe la exclusión mutua." />
